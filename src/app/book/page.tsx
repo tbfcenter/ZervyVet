@@ -5,6 +5,7 @@ import {
   Building2,
   Calendar,
   CalendarCheck,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Globe,
@@ -682,31 +683,46 @@ export default function PublicBookingPage() {
                       .slice(0, 6)
                       .toUpperCase()}`;
 
-                    const statusBadge =
-                      item.status === "approved"
-                        ? {
-                            label:
-                              lang === "th" ? "ยืนยันคิวแล้ว" : "Confirmed",
-                            cls: "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]",
-                            icon: CheckCircle2,
-                          }
-                        : item.status === "rejected"
-                        ? {
-                            label:
-                              lang === "th"
-                                ? "ยกเลิก / ไม่สะดวกช่วงเวลานี้"
-                                : "Cancelled",
-                            cls: "bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]",
-                            icon: XCircle,
-                          }
-                        : {
-                            label:
-                              lang === "th"
-                                ? "รอคลินิกยืนยัน"
-                                : "Pending Confirmation",
-                            cls: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]",
-                            icon: Clock,
-                          };
+                    const isRescheduled =
+                      item.status === "approved" &&
+                      Boolean(
+                        item.symptoms?.includes("Rescheduled") ||
+                          item.symptoms?.includes("เลื่อนคิว")
+                      );
+
+                    const statusBadge = isRescheduled
+                      ? {
+                          label:
+                            lang === "th"
+                              ? "เลื่อนคิวแล้ว · ยืนยันเวลาใหม่"
+                              : "Rescheduled · Confirmed",
+                          cls: "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]",
+                          icon: CalendarClock,
+                        }
+                      : item.status === "approved"
+                      ? {
+                          label:
+                            lang === "th" ? "ยืนยันคิวแล้ว" : "Confirmed",
+                          cls: "bg-[#ECFDF5] text-[#047857] border-[#A7F3D0]",
+                          icon: CheckCircle2,
+                        }
+                      : item.status === "rejected"
+                      ? {
+                          label:
+                            lang === "th"
+                              ? "ยกเลิก / ไม่สะดวกช่วงเวลานี้"
+                              : "Cancelled",
+                          cls: "bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]",
+                          icon: XCircle,
+                        }
+                      : {
+                          label:
+                            lang === "th"
+                              ? "รอคลินิกยืนยัน"
+                              : "Pending Confirmation",
+                          cls: "bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]",
+                          icon: Clock,
+                        };
                     const StatusIcon = statusBadge.icon;
 
                     return (
