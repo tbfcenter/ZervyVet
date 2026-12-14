@@ -89,14 +89,14 @@ export function AppointmentsView() {
   const [rescheduleNote, setRescheduleNote] = useState("");
   const [rescheduling, setRescheduling] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (silent = false) => {
     const supabase = getSupabaseClient();
     if (!supabase) {
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    if (!silent) setLoading(true);
     let apptQ = supabase
       .from("appointments")
       .select(
@@ -134,12 +134,69 @@ export function AppointmentsView() {
     }
     if (!petRes.error) setPets((petRes.data ?? []) as PetOption[]);
     if (!bookRes.error) setOnlineBookings((bookRes.data ?? []) as OnlineBooking[]);
-    setLoading(false);
+    if (!silent) setLoading(false);
   }, [activeBranchId]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    void loadData(false);
+
+    // Silent polling fallback (8s) + instant refresh on tab focus/visibility
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadData(true);
+      }
+    }, 8000);
+
+    const onVisibleOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        void loadData(true);
+      }
+    };
+    window.addEventListener("focus", onVisibleOrFocus);
+    document.addEventListener("visibilitychange", onVisibleOrFocus);
+
+    // Supabase Realtime subscription for instant online booking & appointment sync
+    const supabase = getSupabaseClient();
+    const channel = supabase
+      ? supabase
+          .channel("zervy-appointments-live")
+          .on(
+            "postgres_changes",
+            { event: "INSERT", schema: "public", table: "online_bookings" },
+            () => {
+              void loadData(true);
+              void refreshQueueCounts();
+              toast.info("มีคำขอจองคิวออนไลน์ใหม่เข้ามา");
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "online_bookings" },
+            () => {
+              void loadData(true);
+              void refreshQueueCounts();
+            }
+          )
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "appointments" },
+            () => {
+              void loadData(true);
+              void refreshQueueCounts();
+            }
+          )
+          .subscribe()
+      : null;
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onVisibleOrFocus);
+      document.removeEventListener("visibilitychange", onVisibleOrFocus);
+      if (channel && supabase) {
+        void supabase.removeChannel(channel);
+      }
+    };
+  }, [loadData, refreshQueueCounts]);
 
   const dailyAppointments = useMemo(
     () => appointments.filter((a) => a.appointment_date === selectedDate),
