@@ -1,0 +1,134 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Mic, MicOff, Wand2 } from "lucide-react";
+import { toast } from "sonner";
+import { parseThaiVoiceToSoap, type ParsedSoapResult } from "@/lib/voice-soap";
+import { Button } from "@/components/ui/button";
+
+interface SpeechRecognitionEventLike {
+  results: ArrayLike<ArrayLike<{ transcript: string }>>;
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+interface VoiceSoapBarProps {
+  onApply: (parsed: ParsedSoapResult) => void;
+}
+
+export function VoiceSoapBar({ onApply }: VoiceSoapBarProps) {
+  const [listening, setListening] = useState(false);
+  const [transcript, setTranscript] = useState("");
+  const recRef = useRef<SpeechRecognitionLike | null>(null);
+
+  function toggleListening() {
+    if (listening) {
+      recRef.current?.stop();
+      setListening(false);
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+
+    if (!SpeechRec) {
+      toast.info("เบราว์เซอร์นี้ไม่รองรับไมค์ พิมพ์สรุปแล้วกดแยกเข้า SOAP ได้เลย");
+      return;
+    }
+
+    const rec = new SpeechRec();
+    rec.lang = "th-TH";
+    rec.continuous = true;
+    rec.interimResults = true;
+
+    rec.onresult = (event) => {
+      let full = "";
+      for (let i = 0; i < event.results.length; i++) {
+        full += event.results[i][0].transcript + " ";
+      }
+      setTranscript(full.trim());
+    };
+
+    rec.onerror = () => {
+      setListening(false);
+      toast.error("ไม่สามารถรับเสียงจากไมโครโฟนได้");
+    };
+
+    rec.onend = () => {
+      setListening(false);
+    };
+
+    recRef.current = rec;
+    rec.start();
+    setListening(true);
+  }
+
+  function handleParse() {
+    if (!transcript.trim()) {
+      toast.error("ยังไม่มีข้อความสำหรับแปลงเป็น SOAP");
+      return;
+    }
+    const parsed = parseThaiVoiceToSoap(transcript);
+    onApply(parsed);
+    toast.success("แยกข้อความเข้าช่อง SOAP เรียบร้อย");
+  }
+
+  return (
+    <div className="space-y-2 rounded-xl border border-[#99F6E4] bg-[#F6F9FA] p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-bold text-[#0F766E]">
+          บันทึกเสียง SOAP
+        </span>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant={listening ? "navy" : "outline"}
+            size="sm"
+            onClick={toggleListening}
+          >
+            {listening ? (
+              <>
+                <MicOff className="h-3.5 w-3.5" />
+                หยุดฟัง
+              </>
+            ) : (
+              <>
+                <Mic className="h-3.5 w-3.5" />
+                เริ่มพูด
+              </>
+            )}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleParse}
+            disabled={!transcript.trim()}
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            แยกเข้า SOAP
+          </Button>
+        </div>
+      </div>
+
+      <textarea
+        rows={2}
+        value={transcript}
+        onChange={(e) => setTranscript(e.target.value)}
+        placeholder="กดเริ่มพูดหรือพิมพ์สรุปอาการ แล้วกดแยกเข้า SOAP..."
+        className="w-full rounded-lg border border-[#CCCCCC] bg-white px-3 py-2 text-xs text-[#101314] placeholder:text-[#666666] focus:border-[#0D9488] focus:outline-none"
+      />
+    </div>
+  );
+}

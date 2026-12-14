@@ -1,0 +1,650 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Database,
+  Package,
+  PackagePlus,
+  Plus,
+  Search,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { useClinic } from "@/contexts/clinic-context";
+import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
+import type { Product, ProductBatch, ProductCategory } from "@/types/database";
+import { Button } from "@/components/ui/button";
+import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { PoPanel } from "./po-panel";
+import { StockCountPanel } from "./stock-count-panel";
+import { TransferPanel } from "./transfer-panel";
+
+const CATEGORY_LABEL: Record<ProductCategory, string> = {
+  medicine: "ยา",
+  vaccine: "วัคซีน",
+  supply: "เวชภัณฑ์",
+  service: "บริการ",
+  food: "อาหาร",
+  grooming: "อาบน้ำ-ตัดขน",
+  boarding: "ฝากเลี้ยง",
+};
+
+interface ExpiringBatch extends ProductBatch {
+  products?: Pick<Product, "name" | "sku" | "base_unit"> | null;
+}
+
+export function InventoryView() {
+  const configured = isSupabaseConfigured();
+  const { canSeeCostAndProfit } = useClinic();
+  const [products, setProducts] = useState<Product[]>([]);
+  const [expiringBatches, setExpiringBatches] = useState<ExpiringBatch[]>([]);
+  const [loading, setLoading] = useState<boolean>(configured);
+  const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<"all" | "low" | "expiring" | "po" | "count" | "transfer">("all");
+
+  // Add Product modal
+  const [addOpen, setAddOpen] = useState(false);
+  const [sku, setSku] = useState("");
+  const [name, setName] = useState("");
+  const [category, setCategory] = useState<ProductCategory>("medicine");
+  const [baseUnit, setBaseUnit] = useState("เม็ด");
+  const [packUnit, setPackUnit] = useState("แผง");
+  const [convRate, setConvRate] = useState("10");
+  const [costPrice, setCostPrice] = useState("0");
+  const [sellPrice, setSellPrice] = useState("0");
+  const [reorderPoint, setReorderPoint] = useState("10");
+  const [usageInst, setUsageInst] = useState("");
+  const [savingProd, setSavingProd] = useState(false);
+
+  // Receive Stock modal
+  const [receiveTarget, setReceiveTarget] = useState<Product | null>(null);
+  const [lotNo, setLotNo] = useState("");
+  const [expiryDate, setExpiryDate] = useState("");
+  const [packQty, setPackQty] = useState("1");
+  const [savingBatch, setSavingBatch] = useState(false);
+
+  const loadInventory = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    const in60Days = new Date();
+    in60Days.setDate(in60Days.getDate() + 60);
+    const limitDate = in60Days.toISOString().slice(0, 10);
+
+    const [prodRes, batchRes] = await Promise.all([
+      supabase.from("products").select("*").order("name", { ascending: true }),
+      supabase
+        .from("product_batches")
+        .select("*, products:product_id (name, sku, base_unit)")
+        .gt("qty_remaining", 0)
+        .lte("expiry_date", limitDate)
+        .order("expiry_date", { ascending: true }),
+    ]);
+
+    if (!prodRes.error) setProducts((prodRes.data ?? []) as Product[]);
+    if (!batchRes.error) setExpiringBatches((batchRes.data ?? []) as ExpiringBatch[]);
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadInventory();
+  }, [loadInventory]);
+
+  const lowStockList = useMemo(
+    () =>
+      products.filter(
+        (p) => p.is_track_stock && Number(p.stock_qty) <= Number(p.reorder_point)
+      ),
+    [products]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const base = tab === "low" ? lowStockList : products;
+    const q = query.trim().toLowerCase();
+    if (!q) return base;
+    return base.filter(
+      (p) =>
+        p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)
+    );
+  }, [products, lowStockList, tab, query]);
+
+  async function handleAddProduct(e: React.FormEvent) {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase || !sku.trim() || !name.trim()) return;
+
+    setSavingProd(true);
+    try {
+      const { error } = await supabase.from("products").insert({
+        sku: sku.trim().toUpperCase(),
+        name: name.trim(),
+        category,
+        base_unit: baseUnit.trim() || "ชิ้น",
+        pack_unit: packUnit.trim() || null,
+        conversion_rate: Number(convRate) || 1,
+        cost_price: Number(costPrice) || 0,
+        sell_price: Number(sellPrice) || 0,
+        stock_qty: 0,
+        reorder_point: Number(reorderPoint) || 10,
+        is_track_stock: category !== "service" && category !== "grooming" && category !== "boarding",
+        default_usage_instruction: usageInst.trim() || null,
+      });
+      if (error) throw new Error(error.message);
+      toast.success(`เพิ่ม ${name.trim()} แล้ว`);
+      setAddOpen(false);
+      setSku("");
+      setName("");
+      setUsageInst("");
+      await loadInventory();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "เพิ่มสินค้าไม่สำเร็จ");
+    } finally {
+      setSavingProd(false);
+    }
+  }
+
+  async function handleReceiveBatch(e: React.FormEvent) {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase || !receiveTarget || !lotNo.trim() || !expiryDate) return;
+
+    const rate = Number(receiveTarget.conversion_rate || 1);
+    const addedBaseQty = Number(((Number(packQty) || 0) * rate).toFixed(2));
+    if (addedBaseQty <= 0) return;
+
+    setSavingBatch(true);
+    try {
+      const { data: batch, error: bErr } = await supabase
+        .from("product_batches")
+        .insert({
+          product_id: receiveTarget.id,
+          lot_no: lotNo.trim(),
+          expiry_date: expiryDate,
+          qty_remaining: addedBaseQty,
+          cost_price: Number(receiveTarget.cost_price ?? 0),
+        })
+        .select()
+        .single();
+
+      if (bErr) throw new Error(bErr.message);
+
+      await supabase.from("stock_movements").insert({
+        product_id: receiveTarget.id,
+        batch_id: batch?.id ?? null,
+        movement_type: "in",
+        qty_change: addedBaseQty,
+        ref_type: "receive",
+        note: `รับเข้า Lot ${lotNo.trim()} (${packQty} ${receiveTarget.pack_unit || receiveTarget.base_unit})`,
+      });
+
+      const nextQty = Number(
+        (Number(receiveTarget.stock_qty) + addedBaseQty).toFixed(2)
+      );
+      await supabase
+        .from("products")
+        .update({ stock_qty: nextQty, updated_at: new Date().toISOString() })
+        .eq("id", receiveTarget.id);
+
+      toast.success(
+        `รับเข้า ${receiveTarget.name} +${addedBaseQty} ${receiveTarget.base_unit}`
+      );
+      setReceiveTarget(null);
+      setLotNo("");
+      setExpiryDate("");
+      setPackQty("1");
+      await loadInventory();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "รับเข้าคลังไม่สำเร็จ");
+    } finally {
+      setSavingBatch(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-[1253px] space-y-5">
+      {/* Toolbar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="inline-flex flex-wrap rounded-[45px] border border-[#E5E5E5] bg-white p-1">
+          <button
+            type="button"
+            onClick={() => setTab("all")}
+            className={`min-h-[40px] rounded-[45px] px-4 text-xs font-semibold sm:text-sm ${
+              tab === "all" ? "bg-[#0F766E] text-white" : "text-[#535862]"
+            }`}
+          >
+            ทั้งหมด ({products.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("low")}
+            className={`min-h-[40px] rounded-[45px] px-4 text-xs font-semibold sm:text-sm ${
+              tab === "low" ? "bg-[#0F766E] text-white" : "text-[#535862]"
+            }`}
+          >
+            สต็อกต่ำ ({lowStockList.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("expiring")}
+            className={`min-h-[40px] rounded-[45px] px-4 text-xs font-semibold sm:text-sm ${
+              tab === "expiring" ? "bg-[#0F766E] text-white" : "text-[#535862]"
+            }`}
+          >
+            ใกล้หมดอายุ 60 วัน ({expiringBatches.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("po")}
+            className={`min-h-[40px] rounded-[45px] px-4 text-xs font-semibold sm:text-sm ${
+              tab === "po" ? "bg-[#0F766E] text-white" : "text-[#535862]"
+            }`}
+          >
+            ใบสั่งซื้อ (PO)
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("count")}
+            className={`min-h-[40px] rounded-[45px] px-4 text-xs font-semibold sm:text-sm ${
+              tab === "count" ? "bg-[#0F766E] text-white" : "text-[#535862]"
+            }`}
+          >
+            ตรวจนับสต็อก
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("transfer")}
+            className={`min-h-[40px] rounded-[45px] px-4 text-xs font-semibold sm:text-sm ${
+              tab === "transfer" ? "bg-[#0F766E] text-white" : "text-[#535862]"
+            }`}
+          >
+            โอนระหว่างสาขา
+          </button>
+        </div>
+
+        <Button
+          type="button"
+          onClick={() => setAddOpen(true)}
+          disabled={!configured}
+        >
+          <Plus className="h-4 w-4" />
+          เพิ่มยา / สินค้า
+        </Button>
+      </div>
+
+      {!configured && (
+        <div
+          role="status"
+          className="flex items-center gap-3 rounded-xl border border-[#99F6E4] bg-white px-4 py-3 text-sm text-[#535862]"
+        >
+          <Database className="h-4 w-4 shrink-0 text-[#0D9488]" />
+          <span>ยังไม่ได้เชื่อมต่อฐานข้อมูล</span>
+        </div>
+      )}
+
+      {tab === "po" ? (
+        <PoPanel
+          lowStockProducts={lowStockList}
+          onStockUpdated={loadInventory}
+        />
+      ) : tab === "count" ? (
+        <StockCountPanel products={products} onAdjusted={loadInventory} />
+      ) : tab === "transfer" ? (
+        <TransferPanel products={products} onTransferred={loadInventory} />
+      ) : tab === "expiring" ? (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-red-600" />
+              <h2 className="text-sm font-bold text-[#042130]">
+                รายการใกล้หมดอายุภายใน 60 วัน
+              </h2>
+            </div>
+          </CardHeader>
+          <CardBody>
+            {expiringBatches.length === 0 ? (
+              <p className="py-6 text-center text-sm text-[#666666]">
+                ไม่มี Lot ที่ใกล้หมดอายุ
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-[#E5E5E5] text-xs text-[#666666]">
+                      <th className="pb-2.5 pr-3">สินค้า</th>
+                      <th className="pb-2.5 pr-3">Lot</th>
+                      <th className="pb-2.5 pr-3">วันหมดอายุ</th>
+                      <th className="pb-2.5 text-right">คงเหลือ</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E5E5]">
+                    {expiringBatches.map((b) => (
+                      <tr key={b.id}>
+                        <td className="py-3 pr-3 font-semibold text-[#042130]">
+                          {b.products?.name ?? "-"}
+                        </td>
+                        <td className="py-3 pr-3 text-[#535862]">{b.lot_no}</td>
+                        <td className="py-3 pr-3">
+                          <Badge tone="danger">{formatThaiDate(b.expiry_date)}</Badge>
+                        </td>
+                        <td className="py-3 text-right font-semibold">
+                          {b.qty_remaining} {b.products?.base_unit ?? ""}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      ) : (
+        <Card>
+          <CardHeader>
+            <div className="relative w-full max-w-sm">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#666666]" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="ค้นหาชื่อยา, SKU..."
+                className="pl-9"
+              />
+            </div>
+          </CardHeader>
+
+          <CardBody>
+            {loading ? (
+              <p className="py-6 text-center text-xs text-[#666666]">กำลังโหลด...</p>
+            ) : filteredProducts.length === 0 ? (
+              <p className="py-6 text-center text-sm text-[#666666]">
+                ไม่พบรายการสินค้า
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead>
+                    <tr className="border-b border-[#E5E5E5] text-xs text-[#666666]">
+                      <th className="pb-2.5 pr-3">SKU / ชื่อ</th>
+                      <th className="pb-2.5 pr-3">หมวด</th>
+                      <th className="pb-2.5 pr-3">หน่วยแปลง</th>
+                      {canSeeCostAndProfit && (
+                        <th className="pb-2.5 pr-3 text-right">ทุน</th>
+                      )}
+                      <th className="pb-2.5 pr-3 text-right">ราคาขาย</th>
+                      <th className="pb-2.5 pr-3 text-right">คงเหลือ</th>
+                      <th className="pb-2.5 text-right">รับเข้า</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E5E5E5]">
+                    {filteredProducts.map((p) => {
+                      const isLow =
+                        p.is_track_stock &&
+                        Number(p.stock_qty) <= Number(p.reorder_point);
+                      return (
+                        <tr key={p.id}>
+                          <td className="py-3 pr-3">
+                            <p className="font-semibold text-[#042130]">{p.name}</p>
+                            <p className="text-xs text-[#666666]">{p.sku}</p>
+                          </td>
+                          <td className="py-3 pr-3">
+                            <Badge tone="neutral">
+                              {CATEGORY_LABEL[p.category] ?? p.category}
+                            </Badge>
+                          </td>
+                          <td className="py-3 pr-3 text-xs text-[#535862]">
+                            {p.pack_unit
+                              ? `1 ${p.pack_unit} = ${p.conversion_rate} ${p.base_unit}`
+                              : p.base_unit}
+                          </td>
+                          {canSeeCostAndProfit && (
+                            <td className="py-3 pr-3 text-right text-xs text-[#666666]">
+                              {formatCurrencyTHB(Number(p.cost_price))}
+                            </td>
+                          )}
+                          <td className="py-3 pr-3 text-right font-semibold text-[#042130]">
+                            {formatCurrencyTHB(Number(p.sell_price))}
+                          </td>
+                          <td className="py-3 pr-3 text-right">
+                            {p.is_track_stock ? (
+                              <Badge tone={isLow ? "danger" : "brand"}>
+                                {p.stock_qty} {p.base_unit}
+                              </Badge>
+                            ) : (
+                              <span className="text-xs text-[#666666]">บริการ</span>
+                            )}
+                          </td>
+                          <td className="py-3 text-right">
+                            {p.is_track_stock && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setReceiveTarget(p)}
+                              >
+                                <PackagePlus className="h-3.5 w-3.5" />
+                                รับเข้า
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+
+      {/* Modal: Add Product */}
+      {addOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/55 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="sf-card max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white">
+            <div className="flex items-center justify-between border-b border-[#E5E5E5] px-6 py-4">
+              <h3 className="text-base font-bold text-[#042130]">
+                เพิ่มยา / สินค้า / บริการ
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAddOpen(false)}
+                className="flex h-11 w-11 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleAddProduct} className="space-y-3.5 p-6">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">SKU *</label>
+                  <Input
+                    required
+                    value={sku}
+                    onChange={(e) => setSku(e.target.value)}
+                    placeholder="MED-002"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">หมวดหมู่</label>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as ProductCategory)}
+                    className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-3 text-sm"
+                  >
+                    {Object.entries(CATEGORY_LABEL).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">ชื่อรายการ *</label>
+                <Input
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="เช่น Amoxicillin 250mg"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">หน่วยย่อย</label>
+                  <Input value={baseUnit} onChange={(e) => setBaseUnit(e.target.value)} />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">หน่วยใหญ่</label>
+                  <Input value={packUnit} onChange={(e) => setPackUnit(e.target.value)} />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">อัตราแปลง</label>
+                  <Input
+                    type="number"
+                    min="1"
+                    value={convRate}
+                    onChange={(e) => setConvRate(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">ต้นทุน/หน่วย</label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={costPrice}
+                    onChange={(e) => setCostPrice(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">ราคาขาย/หน่วย</label>
+                  <Input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={sellPrice}
+                    onChange={(e) => setSellPrice(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">จุดเตือนสต็อก</label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={reorderPoint}
+                    onChange={(e) => setReorderPoint(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">วิธีใช้ยาเริ่มต้น</label>
+                <Input
+                  value={usageInst}
+                  onChange={(e) => setUsageInst(e.target.value)}
+                  placeholder="ทานครั้งละ 1 เม็ด วันละ 2 ครั้ง หลังอาหาร"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
+                <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>
+                  ยกเลิก
+                </Button>
+                <Button type="submit" disabled={savingProd}>
+                  {savingProd ? "กำลังบันทึก..." : "บันทึก"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Receive Stock Batch */}
+      {receiveTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/55 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="sf-card w-full max-w-md rounded-2xl bg-white">
+            <div className="flex items-center justify-between border-b border-[#E5E5E5] px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-[#042130]">รับสินค้าเข้าคลัง</h3>
+                <p className="text-xs text-[#666666]">{receiveTarget.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiveTarget(null)}
+                className="flex h-11 w-11 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleReceiveBatch} className="space-y-4 p-6">
+              <div>
+                <label className="mb-1 block text-xs font-semibold">เลข Lot *</label>
+                <Input
+                  required
+                  value={lotNo}
+                  onChange={(e) => setLotNo(e.target.value)}
+                  placeholder="LOT-2026-01"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">วันหมดอายุ *</label>
+                <Input
+                  required
+                  type="date"
+                  value={expiryDate}
+                  onChange={(e) => setExpiryDate(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">
+                  จำนวน ({receiveTarget.pack_unit || receiveTarget.base_unit})
+                </label>
+                <Input
+                  required
+                  type="number"
+                  min="0.1"
+                  step="0.1"
+                  value={packQty}
+                  onChange={(e) => setPackQty(e.target.value)}
+                />
+                <p className="mt-1 text-xs text-[#0F766E]">
+                  เข้าคลังสุทธิ:{" "}
+                  {Number(packQty || 0) * Number(receiveTarget.conversion_rate || 1)}{" "}
+                  {receiveTarget.base_unit}
+                </p>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setReceiveTarget(null)}
+                >
+                  ยกเลิก
+                </Button>
+                <Button type="submit" disabled={savingBatch}>
+                  <Package className="h-4 w-4" />
+                  {savingBatch ? "กำลังบันทึก..." : "ยืนยันรับเข้า"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

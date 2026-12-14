@@ -1,0 +1,59 @@
+{
+  "name": "Zervy Vet — ระบบบริหารจัดการคลินิกรักษาสัตว์",
+  "short_name": "Zervy Vet",
+  "description": "ระบบเวชระเบียน ห้องตรวจ OPD/IPD คลังยา POS และการเงินสำหรับคลินิกรักษาสัตว์ โดย Zervy",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#042130",
+  "theme_color": "#042130",
+  "lang": "th",
+  "categories": ["medical", "business", "productivity"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "ห้องตรวจ OPD",
+      "short_name": "OPD",
+      "url": "/opd",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "เวชระเบียน",
+      "short_name": "เวชระเบียน",
+      "url": "/records",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "ปฏิทินนัดหมาย",
+      "short_name": "นัดหมาย",
+      "url": "/appointments",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

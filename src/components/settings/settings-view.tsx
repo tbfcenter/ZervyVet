@@ -1,0 +1,1208 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Building2,
+  Coins,
+  Database,
+  Image as ImageIcon,
+  Landmark,
+  Lock,
+  Pencil,
+  Plus,
+  Save,
+  Shield,
+  Trash2,
+  Upload,
+  Users,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { ROLE_LABEL, useClinic } from "@/contexts/clinic-context";
+import { formatThaiDate } from "@/lib/utils";
+import type { AuditLog, Branch, StaffProfile, StaffRole } from "@/types/database";
+import { Button } from "@/components/ui/button";
+import { Card, CardBody, CardHeader } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { StaffCommissionModal } from "./staff-commission-modal";
+
+const THAI_BANKS = [
+  "ธนาคารกสิกรไทย (KBANK)",
+  "ธนาคารไทยพาณิชย์ (SCB)",
+  "ธนาคารกรุงเทพ (BBL)",
+  "ธนาคารกรุงไทย (KTB)",
+  "ธนาคารกรุงศรีอยุธยา (BAY)",
+  "ธนาคารทีเอ็มบีธนชาต (TTB)",
+  "ธนาคารออมสิน (GSB)",
+  "ธนาคารเกียรตินาคินภัทร (KKP)",
+];
+
+export function SettingsView() {
+  const configured = isSupabaseConfigured();
+  const {
+    settings,
+    branches,
+    staffList,
+    commissionRules,
+    currentStaff,
+    activeBranchId,
+    setActiveBranchId,
+    canManageSettings,
+    refreshClinicMeta,
+    logAudit,
+  } = useClinic();
+
+  const [tab, setTab] = useState<"clinic" | "branches" | "staff" | "audit">(
+    "clinic"
+  );
+
+  // Clinic settings form
+  const [clinicName, setClinicName] = useState(settings.clinic_name);
+  const [taxId, setTaxId] = useState(settings.tax_id ?? "");
+  const [promptpayId, setPromptpayId] = useState(settings.promptpay_id ?? "");
+  const [bankName, setBankName] = useState(settings.bank_name ?? "");
+  const [bankAccountName, setBankAccountName] = useState(
+    settings.bank_account_name ?? ""
+  );
+  const [bankAccountNo, setBankAccountNo] = useState(settings.bank_account_no ?? "");
+  const [phone, setPhone] = useState(settings.phone ?? "");
+  const [address, setAddress] = useState(settings.address ?? "");
+  const [lineOaId, setLineOaId] = useState(settings.line_oa_id ?? "");
+  const [logoUrl, setLogoUrl] = useState(settings.logo_url ?? "");
+  const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [savingClinic, setSavingClinic] = useState(false);
+
+  // New branch form & edit/delete state
+  const [brCode, setBrCode] = useState("");
+  const [brName, setBrName] = useState("");
+  const [brPhone, setBrPhone] = useState("");
+  const [brAddress, setBrAddress] = useState("");
+  const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
+  const [editBrCode, setEditBrCode] = useState("");
+  const [editBrName, setEditBrName] = useState("");
+  const [editBrPhone, setEditBrPhone] = useState("");
+  const [editBrAddress, setEditBrAddress] = useState("");
+  const [savingBranch, setSavingBranch] = useState(false);
+
+  // New staff form & edit/delete state
+  const [stName, setStName] = useState("");
+  const [stRole, setStRole] = useState<StaffRole>("vet");
+  const [stBranchId, setStBranchId] = useState("");
+  const [stPin, setStPin] = useState("");
+  const [stComm, setStComm] = useState("10");
+  const [editingStaff, setEditingStaff] = useState<StaffProfile | null>(null);
+  const [editStName, setEditStName] = useState("");
+  const [editStRole, setEditStRole] = useState<StaffRole>("vet");
+  const [editStBranchId, setEditStBranchId] = useState("");
+  const [editStPin, setEditStPin] = useState("");
+  const [editStComm, setEditStComm] = useState("0");
+  const [savingStaff, setSavingStaff] = useState(false);
+  const [commissionStaff, setCommissionStaff] = useState<StaffProfile | null>(null);
+
+  // Shared delete confirmation modal (branch or staff)
+  const [deleteTarget, setDeleteTarget] = useState<{
+    kind: "branch" | "staff";
+    id: string;
+    label: string;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // Audit logs
+  const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+
+  const lastSyncedKeyRef = useRef<string>("");
+
+  useEffect(() => {
+    const syncKey = `${settings.id}:${settings.updated_at ?? ""}`;
+    if (lastSyncedKeyRef.current === syncKey) return;
+    lastSyncedKeyRef.current = syncKey;
+
+    setClinicName(settings.clinic_name);
+    setTaxId(settings.tax_id ?? "");
+    setPromptpayId(settings.promptpay_id ?? "");
+    setBankName(settings.bank_name ?? "");
+    setBankAccountName(settings.bank_account_name ?? "");
+    setBankAccountNo(settings.bank_account_no ?? "");
+    setPhone(settings.phone ?? "");
+    setAddress(settings.address ?? "");
+    setLineOaId(settings.line_oa_id ?? "");
+    setLogoUrl(settings.logo_url ?? "");
+  }, [settings]);
+
+  const loadAudits = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    const { data } = await supabase
+      .from("audit_logs")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(40);
+    setAuditLogs((data ?? []) as AuditLog[]);
+  }, []);
+
+  useEffect(() => {
+    if (tab === "audit") void loadAudits();
+  }, [tab, loadAudits]);
+
+  if (!canManageSettings) {
+    return (
+      <Card className="mx-auto max-w-lg">
+        <CardBody className="space-y-2 py-10 text-center">
+          <Lock className="mx-auto h-8 w-8 text-[#0F766E]" />
+          <h2 className="text-base font-bold text-[#042130]">
+            เฉพาะผู้บริหารคลินิก
+          </h2>
+          <p className="text-xs text-[#535862]">
+            สลับผู้ใช้งานด้วยรหัส PIN ผู้บริหารที่มุมขวาบนเพื่อเข้าตั้งค่าระบบ
+          </p>
+        </CardBody>
+      </Card>
+    );
+  }
+
+  async function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    const supabase = getSupabaseClient();
+    if (!file || !supabase) return;
+
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error("ขนาดไฟล์โลโก้ต้องไม่เกิน 2 MB");
+      return;
+    }
+
+    setUploadingLogo(true);
+    try {
+      const ext = file.name.split(".").pop() || "png";
+      const filePath = `clinic/logo-${Date.now()}.${ext}`;
+      const { error: uploadErr } = await supabase.storage
+        .from("clinic-media")
+        .upload(filePath, file, { upsert: true });
+
+      if (uploadErr) throw new Error(uploadErr.message);
+
+      const { data: pub } = supabase.storage
+        .from("clinic-media")
+        .getPublicUrl(filePath);
+      setLogoUrl(pub.publicUrl);
+      toast.success("อัปโหลดโลโก้แล้ว กด 'บันทึกการตั้งค่า' เพื่อยืนยัน");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "อัปโหลดโลโก้ไม่สำเร็จ");
+    } finally {
+      setUploadingLogo(false);
+      e.target.value = "";
+    }
+  }
+
+  async function handleSaveClinic(e: React.FormEvent) {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    setSavingClinic(true);
+    try {
+      const payload: Record<string, unknown> = {
+        clinic_name: clinicName.trim() || "Zervy Vet คลินิกรักษาสัตว์",
+        tax_id: taxId.trim() || null,
+        promptpay_id: promptpayId.trim() || null,
+        bank_name: bankName.trim() || null,
+        bank_account_name: bankAccountName.trim() || null,
+        bank_account_no: bankAccountNo.trim() || null,
+        phone: phone.trim() || null,
+        address: address.trim() || null,
+        line_oa_id: lineOaId.trim() || null,
+        logo_url: logoUrl.trim() || null,
+        updated_at: new Date().toISOString(),
+      };
+
+      let targetId =
+        settings.id && !settings.id.startsWith("local-") ? settings.id : null;
+
+      if (!targetId) {
+        const { data: existing } = await supabase
+          .from("clinic_settings")
+          .select("id")
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (existing?.id) targetId = existing.id;
+      }
+
+      if (targetId) {
+        let { error } = await supabase
+          .from("clinic_settings")
+          .update(payload)
+          .eq("id", targetId);
+
+        if (
+          error &&
+          (error.message.includes("bank_name") ||
+            error.message.includes("bank_account"))
+        ) {
+          delete payload.bank_name;
+          delete payload.bank_account_name;
+          delete payload.bank_account_no;
+          const retry = await supabase
+            .from("clinic_settings")
+            .update(payload)
+            .eq("id", targetId);
+          error = retry.error;
+          if (!error) {
+            toast.warning(
+              "บันทึกข้อมูลคลินิกและโลโก้แล้ว (ส่วนเลขบัญชีบริษัทต้องรัน migration ใน Supabase ก่อน)"
+            );
+            await refreshClinicMeta();
+            return;
+          }
+        }
+        if (error) throw new Error(error.message);
+      } else {
+        const { error } = await supabase.from("clinic_settings").insert(payload);
+        if (error) throw new Error(error.message);
+      }
+
+      toast.success("บันทึกข้อมูลคลินิก โลโก้ และเลขบัญชีบริษัทเรียบร้อย");
+      await refreshClinicMeta();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ");
+    } finally {
+      setSavingClinic(false);
+    }
+  }
+
+  async function handleAddBranch(e: React.FormEvent) {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase || !brCode.trim() || !brName.trim()) return;
+
+    setSavingBranch(true);
+    try {
+      const { error } = await supabase.from("branches").insert({
+        code: brCode.trim().toUpperCase(),
+        name: brName.trim(),
+        phone: brPhone.trim() || null,
+        address: brAddress.trim() || null,
+        is_active: true,
+      });
+      if (error) throw new Error(error.message);
+
+      await logAudit({
+        action: "add_branch",
+        entityType: "branches",
+        entityId: brCode.trim().toUpperCase(),
+        details: `เพิ่มสาขา ${brCode.trim().toUpperCase()} · ${brName.trim()}`,
+      });
+
+      setBrCode("");
+      setBrName("");
+      setBrPhone("");
+      setBrAddress("");
+      toast.success("เพิ่มสาขาใหม่แล้ว");
+      await refreshClinicMeta();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "เพิ่มสาขาไม่สำเร็จ");
+    } finally {
+      setSavingBranch(false);
+    }
+  }
+
+  function openEditBranch(b: Branch) {
+    setEditingBranch(b);
+    setEditBrCode(b.code);
+    setEditBrName(b.name);
+    setEditBrPhone(b.phone ?? "");
+    setEditBrAddress(b.address ?? "");
+  }
+
+  async function handleUpdateBranch(e: React.FormEvent) {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase || !editingBranch || !editBrCode.trim() || !editBrName.trim()) return;
+
+    setSavingBranch(true);
+    try {
+      const { error } = await supabase
+        .from("branches")
+        .update({
+          code: editBrCode.trim().toUpperCase(),
+          name: editBrName.trim(),
+          phone: editBrPhone.trim() || null,
+          address: editBrAddress.trim() || null,
+        })
+        .eq("id", editingBranch.id);
+
+      if (error) throw new Error(error.message);
+
+      await logAudit({
+        action: "edit_branch",
+        entityType: "branches",
+        entityId: editingBranch.id,
+        details: `แก้ไขสาขา ${editBrCode.trim().toUpperCase()} · ${editBrName.trim()}`,
+      });
+
+      toast.success("อัปเดตข้อมูลสาขาแล้ว");
+      setEditingBranch(null);
+      await refreshClinicMeta();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "แก้ไขสาขาไม่สำเร็จ");
+    } finally {
+      setSavingBranch(false);
+    }
+  }
+
+  async function handleAddStaff(e: React.FormEvent) {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase || !stName.trim() || stPin.trim().length < 4) {
+      toast.error("กรุณากรอกชื่อและรหัส PIN อย่างน้อย 4 หลัก");
+      return;
+    }
+
+    setSavingStaff(true);
+    try {
+      const { error } = await supabase.from("staff_profiles").insert({
+        full_name: stName.trim(),
+        role: stRole,
+        branch_id: stBranchId || null,
+        pin_code: stPin.trim(),
+        commission_percent: Number(stComm) || 0,
+        is_active: true,
+      });
+      if (error) throw new Error(error.message);
+
+      await logAudit({
+        action: "add_staff",
+        entityType: "staff_profiles",
+        details: `เพิ่มบุคลากร ${stName.trim()} (${ROLE_LABEL[stRole]})`,
+      });
+
+      setStName("");
+      setStPin("");
+      setStBranchId("");
+      toast.success("เพิ่มบุคลากรและสิทธิ์ใช้งานแล้ว");
+      await refreshClinicMeta();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "เพิ่มบุคลากรไม่สำเร็จ");
+    } finally {
+      setSavingStaff(false);
+    }
+  }
+
+  function openEditStaff(s: StaffProfile) {
+    setEditingStaff(s);
+    setEditStName(s.full_name);
+    setEditStRole(s.role);
+    setEditStBranchId(s.branch_id ?? "");
+    setEditStPin(s.pin_code);
+    setEditStComm(String(s.commission_percent ?? 0));
+  }
+
+  async function handleUpdateStaff(e: React.FormEvent) {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase || !editingStaff || !editStName.trim() || editStPin.trim().length < 4) {
+      toast.error("กรุณากรอกชื่อและรหัส PIN อย่างน้อย 4 หลัก");
+      return;
+    }
+
+    setSavingStaff(true);
+    try {
+      const { error } = await supabase
+        .from("staff_profiles")
+        .update({
+          full_name: editStName.trim(),
+          role: editStRole,
+          branch_id: editStBranchId || null,
+          pin_code: editStPin.trim(),
+          commission_percent: Number(editStComm) || 0,
+        })
+        .eq("id", editingStaff.id);
+
+      if (error) throw new Error(error.message);
+
+      await logAudit({
+        action: "edit_staff",
+        entityType: "staff_profiles",
+        entityId: editingStaff.id,
+        details: `แก้ไขบุคลากร ${editStName.trim()} (${ROLE_LABEL[editStRole]})`,
+      });
+
+      toast.success("อัปเดตข้อมูลบุคลากรแล้ว");
+      setEditingStaff(null);
+      await refreshClinicMeta();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "แก้ไขบุคลากรไม่สำเร็จ");
+    } finally {
+      setSavingStaff(false);
+    }
+  }
+
+  async function handleConfirmDelete() {
+    const supabase = getSupabaseClient();
+    if (!supabase || !deleteTarget) return;
+
+    if (deleteTarget.kind === "staff" && deleteTarget.id === currentStaff.id) {
+      toast.error("ไม่สามารถลบบัญชีบุคลากรที่กำลังใช้งานอยู่ได้ กรุณาสลับผู้ใช้ก่อน");
+      setDeleteTarget(null);
+      return;
+    }
+
+    setDeleting(true);
+    try {
+      const table = deleteTarget.kind === "branch" ? "branches" : "staff_profiles";
+      const { error } = await supabase.from(table).delete().eq("id", deleteTarget.id);
+      if (error) throw new Error(error.message);
+
+      if (deleteTarget.kind === "branch" && activeBranchId === deleteTarget.id) {
+        setActiveBranchId("all");
+      }
+
+      await logAudit({
+        action: deleteTarget.kind === "branch" ? "delete_branch" : "delete_staff",
+        entityType: table,
+        entityId: deleteTarget.id,
+        details: `ลบ${deleteTarget.kind === "branch" ? "สาขา" : "บุคลากร"}: ${deleteTarget.label}`,
+      });
+
+      toast.success(`ลบ "${deleteTarget.label}" เรียบร้อย`);
+      setDeleteTarget(null);
+      await refreshClinicMeta();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "ลบรายการไม่สำเร็จ");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const branchNameById = new Map(branches.map((b) => [b.id, b.name]));
+
+  return (
+    <div className="mx-auto max-w-[1253px] space-y-5">
+      <div className="inline-flex flex-wrap rounded-[45px] border border-[#E5E5E5] bg-white p-1">
+        {(
+          [
+            ["clinic", "ข้อมูลคลินิก"],
+            ["branches", `สาขา (${branches.length})`],
+            ["staff", `บุคลากร & ค่ามือ (${staffList.length})`],
+            ["audit", "ประวัติการใช้งาน"],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            onClick={() => setTab(k)}
+            className={`min-h-[40px] rounded-[45px] px-4 text-xs font-semibold sm:text-sm ${
+              tab === k ? "bg-[#0F766E] text-white" : "text-[#535862]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {!configured && (
+        <div
+          role="status"
+          className="flex items-center gap-3 rounded-xl border border-[#99F6E4] bg-white px-4 py-3 text-sm text-[#535862]"
+        >
+          <Database className="h-4 w-4 shrink-0 text-[#0D9488]" />
+          <span>ยังไม่ได้เชื่อมต่อฐานข้อมูล</span>
+        </div>
+      )}
+
+      {/* TAB 1: Clinic Info, Logo, PromptPay & Company Bank Account */}
+      {tab === "clinic" && (
+        <Card>
+          <CardHeader>
+            <h2 className="text-sm font-bold text-[#042130]">
+              ข้อมูลคลินิก โลโก้ และบัญชีรับชำระเงิน
+            </h2>
+          </CardHeader>
+          <CardBody>
+            <form onSubmit={handleSaveClinic} className="space-y-5">
+              {/* Clinic Logo Upload */}
+              <div className="flex flex-wrap items-center gap-4 rounded-xl border border-[#E5E5E5] bg-[#F6F9FA] p-4">
+                <div className="flex h-16 w-28 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-[#CCCCCC] bg-white p-1.5">
+                  {logoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={logoUrl}
+                      alt="โลโก้คลินิก"
+                      className="max-h-full max-w-full object-contain"
+                    />
+                  ) : (
+                    <ImageIcon className="h-6 w-6 text-[#94A3B8]" />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-xs font-bold text-[#042130]">
+                    โลโก้คลินิก (แสดงบนหัวใบกำกับภาษี A4, ใบเสร็จ และแถบเมนู)
+                  </p>
+                  <p className="text-[11px] text-[#666666]">
+                    แนะนำ PNG พื้นหลังโปร่งใส หรือ JPG ขนาดไม่เกิน 2 MB
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-[45px] border border-[#0F766E] bg-white px-3.5 text-xs font-semibold text-[#0F766E] hover:bg-[#ECF1F5]">
+                      <Upload className="h-3.5 w-3.5" />
+                      {uploadingLogo ? "กำลังอัปโหลด..." : "อัปโหลดโลโก้"}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        disabled={uploadingLogo || !configured}
+                        onChange={handleLogoUpload}
+                        className="sr-only"
+                      />
+                    </label>
+                    {logoUrl && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setLogoUrl("")}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                        ลบโลโก้
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    ชื่อคลินิก / ชื่อบริษัท
+                  </label>
+                  <Input
+                    value={clinicName}
+                    onChange={(e) => setClinicName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    เลขประจำตัวผู้เสียภาษี (สำหรับใบกำกับภาษี)
+                  </label>
+                  <Input
+                    value={taxId}
+                    onChange={(e) => setTaxId(e.target.value)}
+                    placeholder="0105566001234"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">เบอร์โทรคลินิก</label>
+                  <Input
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">LINE OA ID</label>
+                  <Input
+                    value={lineOaId}
+                    onChange={(e) => setLineOaId(e.target.value)}
+                    placeholder="@zervyvet"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold">ที่อยู่คลินิก</label>
+                  <Input
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {/* Company Bank Account & PromptPay */}
+              <div className="space-y-3 rounded-xl border border-[#E5E5E5] bg-[#F6F9FA] p-4">
+                <div className="flex items-center gap-2">
+                  <Landmark className="h-4 w-4 text-[#0D9488]" />
+                  <h3 className="text-xs font-bold text-[#042130]">
+                    บัญชีธนาคารบริษัท & พร้อมเพย์รับชำระเงิน
+                  </h3>
+                </div>
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">
+                      เบอร์มือถือ / เลขพร้อมเพย์ (สำหรับ QR PromptPay)
+                    </label>
+                    <Input
+                      value={promptpayId}
+                      onChange={(e) => setPromptpayId(e.target.value)}
+                      placeholder="0812345678 หรือ เลขนิติบุคคล 13 หลัก"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">
+                      ธนาคารบริษัท
+                    </label>
+                    <input
+                      list="thai-bank-options"
+                      value={bankName}
+                      onChange={(e) => setBankName(e.target.value)}
+                      placeholder="เลือกหรือพิมพ์ชื่อธนาคาร"
+                      className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-3.5 text-sm text-[#101314] placeholder:text-[#666666] focus:border-[#0D9488] focus:outline-none"
+                    />
+                    <datalist id="thai-bank-options">
+                      {THAI_BANKS.map((b) => (
+                        <option key={b} value={b} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">
+                      ชื่อบัญชีบริษัท
+                    </label>
+                    <Input
+                      value={bankAccountName}
+                      onChange={(e) => setBankAccountName(e.target.value)}
+                      placeholder="เช่น บจก. บีเอ็มแอล เวทแคร์"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">
+                      เลขที่บัญชีบริษัท
+                    </label>
+                    <Input
+                      value={bankAccountNo}
+                      onChange={(e) => setBankAccountNo(e.target.value)}
+                      placeholder="เช่น 123-4-56789-0"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex justify-end">
+                <Button type="submit" disabled={savingClinic || !configured}>
+                  <Save className="h-4 w-4" />
+                  {savingClinic ? "กำลังบันทึก..." : "บันทึกการตั้งค่า"}
+                </Button>
+              </div>
+            </form>
+          </CardBody>
+        </Card>
+      )}
+
+      {/* TAB 2: Branches (Add, Edit, Delete) */}
+      {tab === "branches" && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-[#0D9488]" />
+              <h2 className="text-sm font-bold text-[#042130]">จัดการสาขา</h2>
+            </div>
+          </CardHeader>
+          <CardBody className="space-y-4">
+            <form
+              onSubmit={handleAddBranch}
+              className="grid grid-cols-1 gap-3 sm:grid-cols-12"
+            >
+              <div className="sm:col-span-2">
+                <Input
+                  required
+                  value={brCode}
+                  onChange={(e) => setBrCode(e.target.value)}
+                  placeholder="รหัส (BR3) *"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <Input
+                  required
+                  value={brName}
+                  onChange={(e) => setBrName(e.target.value)}
+                  placeholder="ชื่อสาขา *"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Input
+                  value={brPhone}
+                  onChange={(e) => setBrPhone(e.target.value)}
+                  placeholder="เบอร์โทร"
+                />
+              </div>
+              <div className="sm:col-span-3">
+                <Input
+                  value={brAddress}
+                  onChange={(e) => setBrAddress(e.target.value)}
+                  placeholder="ที่อยู่สาขา"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Button
+                  type="submit"
+                  disabled={!configured || savingBranch}
+                  className="w-full"
+                >
+                  <Plus className="h-4 w-4" />
+                  เพิ่มสาขา
+                </Button>
+              </div>
+            </form>
+
+            {branches.length === 0 ? (
+              <p className="py-6 text-center text-sm text-[#666666]">ยังไม่มีข้อมูลสาขา</p>
+            ) : (
+              <div className="divide-y divide-[#E5E5E5] text-sm">
+                {branches.map((b) => (
+                  <div
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone="brand">{b.code}</Badge>
+                        <span className="font-bold text-[#042130]">{b.name}</span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-[#666666]">
+                        โทร: {b.phone || "-"}
+                        {b.address ? ` · ${b.address}` : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openEditBranch(b)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        แก้ไข
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          setDeleteTarget({
+                            kind: "branch",
+                            id: b.id,
+                            label: `${b.code} · ${b.name}`,
+                          })
+                        }
+                        aria-label={`ลบสาขา ${b.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+
+      {/* TAB 3: Staff, Permissions, Multi-Item Commissions, Edit & Delete */}
+      {tab === "staff" && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Users className="h-4 w-4 text-[#0D9488]" />
+              <h2 className="text-sm font-bold text-[#042130]">
+                บุคลากร สิทธิ์ PIN และรายการค่ามือ / คอมมิชชัน
+              </h2>
+            </div>
+          </CardHeader>
+          <CardBody className="space-y-4">
+            <form
+              onSubmit={handleAddStaff}
+              className="grid grid-cols-1 gap-3 sm:grid-cols-12"
+            >
+              <div className="sm:col-span-3">
+                <Input
+                  required
+                  value={stName}
+                  onChange={(e) => setStName(e.target.value)}
+                  placeholder="ชื่อบุคลากร *"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <select
+                  value={stRole}
+                  onChange={(e) => setStRole(e.target.value as StaffRole)}
+                  className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-2 text-sm"
+                >
+                  <option value="admin">ผู้บริหาร</option>
+                  <option value="vet">สัตวแพทย์</option>
+                  <option value="reception">เคาน์เตอร์</option>
+                  <option value="groomer">ช่างอาบน้ำ</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <select
+                  value={stBranchId}
+                  onChange={(e) => setStBranchId(e.target.value)}
+                  className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-2 text-sm"
+                >
+                  <option value="">ทุกสาขา</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code} · {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <Input
+                  required
+                  maxLength={6}
+                  value={stPin}
+                  onChange={(e) => setStPin(e.target.value)}
+                  placeholder="PIN 4 หลัก *"
+                />
+              </div>
+              <div className="sm:col-span-1">
+                <Input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={stComm}
+                  onChange={(e) => setStComm(e.target.value)}
+                  placeholder="%"
+                  title="อัตราค่ามือพื้นฐาน (%)"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Button
+                  type="submit"
+                  disabled={!configured || savingStaff}
+                  className="w-full"
+                >
+                  <Plus className="h-4 w-4" />
+                  เพิ่มบุคลากร
+                </Button>
+              </div>
+            </form>
+
+            <div className="divide-y divide-[#E5E5E5] text-sm">
+              {staffList.map((s) => {
+                const ruleCount = commissionRules.filter((r) => r.staff_id === s.id).length;
+                const isSelf = s.id === currentStaff.id;
+                return (
+                  <div
+                    key={s.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-[#042130]">{s.full_name}</span>
+                        <Badge tone="brand">{ROLE_LABEL[s.role]}</Badge>
+                        {isSelf && <Badge tone="neutral">ใช้งานอยู่</Badge>}
+                      </div>
+                      <p className="mt-0.5 text-xs text-[#535862]">
+                        สาขา: {s.branch_id ? (branchNameById.get(s.branch_id) ?? "-") : "ทุกสาขา"} ·
+                        PIN: {s.pin_code} · ค่ามือพื้นฐาน: {s.commission_percent}%
+                        {ruleCount > 0 ? ` · เฉพาะรายการ: ${ruleCount} ข้อ` : ""}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setCommissionStaff(s)}
+                      >
+                        <Coins className="h-3.5 w-3.5 text-[#0F766E]" />
+                        ค่ามือ / คอมมิชชัน ({ruleCount})
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openEditStaff(s)}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        แก้ไข
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={isSelf}
+                        title={
+                          isSelf
+                            ? "ไม่สามารถลบบัญชีที่กำลังใช้งานอยู่ได้"
+                            : `ลบ ${s.full_name}`
+                        }
+                        onClick={() =>
+                          setDeleteTarget({
+                            kind: "staff",
+                            id: s.id,
+                            label: s.full_name,
+                          })
+                        }
+                        aria-label={`ลบบุคลากร ${s.full_name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </CardBody>
+        </Card>
+      )}
+
+      {/* TAB 4: Audit Log */}
+      {tab === "audit" && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <Shield className="h-4 w-4 text-[#0D9488]" />
+              <h2 className="text-sm font-bold text-[#042130]">
+                ประวัติการใช้งานระบบ
+              </h2>
+            </div>
+          </CardHeader>
+          <CardBody>
+            {auditLogs.length === 0 ? (
+              <p className="py-6 text-center text-sm text-[#666666]">
+                ยังไม่มีประวัติการใช้งาน
+              </p>
+            ) : (
+              <div className="divide-y divide-[#E5E5E5] text-xs">
+                {auditLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                  >
+                    <div>
+                      <Badge tone="neutral" className="mr-2">
+                        {log.action}
+                      </Badge>
+                      <span className="font-semibold text-[#042130]">
+                        {log.details || log.entity_type}
+                      </span>
+                    </div>
+                    <span className="text-[#666666]">
+                      {log.performed_by} · {formatThaiDate(log.created_at)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardBody>
+        </Card>
+      )}
+
+      {/* Modal: Edit Branch */}
+      {editingBranch && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="แก้ไขสาขา"
+        >
+          <div className="sf-card w-full max-w-md rounded-2xl bg-white p-6">
+            <div className="flex items-center justify-between border-b border-[#E5E5E5] pb-3">
+              <h3 className="text-base font-bold text-[#042130]">แก้ไขข้อมูลสาขา</h3>
+              <button
+                type="button"
+                onClick={() => setEditingBranch(null)}
+                aria-label="ปิด"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateBranch} className="mt-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">รหัสสาขา *</label>
+                  <Input
+                    required
+                    value={editBrCode}
+                    onChange={(e) => setEditBrCode(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">เบอร์โทร</label>
+                  <Input
+                    value={editBrPhone}
+                    onChange={(e) => setEditBrPhone(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">ชื่อสาขา *</label>
+                <Input
+                  required
+                  value={editBrName}
+                  onChange={(e) => setEditBrName(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">ที่อยู่สาขา</label>
+                <Input
+                  value={editBrAddress}
+                  onChange={(e) => setEditBrAddress(e.target.value)}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEditingBranch(null)}
+                >
+                  ยกเลิก
+                </Button>
+                <Button type="submit" disabled={savingBranch}>
+                  {savingBranch ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit Staff */}
+      {editingStaff && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="แก้ไขบุคลากร"
+        >
+          <div className="sf-card w-full max-w-md rounded-2xl bg-white p-6">
+            <div className="flex items-center justify-between border-b border-[#E5E5E5] pb-3">
+              <h3 className="text-base font-bold text-[#042130]">แก้ไขข้อมูลบุคลากร</h3>
+              <button
+                type="button"
+                onClick={() => setEditingStaff(null)}
+                aria-label="ปิด"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateStaff} className="mt-4 space-y-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold">ชื่อ-นามสกุล *</label>
+                <Input
+                  required
+                  value={editStName}
+                  onChange={(e) => setEditStName(e.target.value)}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">ตำแหน่ง</label>
+                  <select
+                    value={editStRole}
+                    onChange={(e) => setEditStRole(e.target.value as StaffRole)}
+                    className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-2.5 text-sm"
+                  >
+                    <option value="admin">ผู้บริหาร</option>
+                    <option value="vet">สัตวแพทย์</option>
+                    <option value="reception">เคาน์เตอร์</option>
+                    <option value="groomer">ช่างอาบน้ำ</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">สาขาประจำ</label>
+                  <select
+                    value={editStBranchId}
+                    onChange={(e) => setEditStBranchId(e.target.value)}
+                    className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-2.5 text-sm"
+                  >
+                    <option value="">ทุกสาขา</option>
+                    {branches.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.code} · {b.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">รหัส PIN *</label>
+                  <Input
+                    required
+                    maxLength={6}
+                    value={editStPin}
+                    onChange={(e) => setEditStPin(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    ค่ามือพื้นฐาน (%)
+                  </label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.5"
+                    value={editStComm}
+                    onChange={(e) => setEditStComm(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEditingStaff(null)}
+                >
+                  ยกเลิก
+                </Button>
+                <Button type="submit" disabled={savingStaff}>
+                  {savingStaff ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Multi-Item Staff Commission Rules */}
+      <StaffCommissionModal
+        staff={commissionStaff}
+        rules={commissionRules}
+        configured={configured}
+        onClose={() => setCommissionStaff(null)}
+      />
+
+      {/* Modal: Delete Confirmation (Branch / Staff) */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/60 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="ยืนยันการลบ"
+        >
+          <div className="sf-card w-full max-w-sm rounded-2xl bg-white p-6">
+            <h4 className="text-base font-bold text-red-700">
+              ยืนยันการลบ{deleteTarget.kind === "branch" ? "สาขา" : "บุคลากร"}
+            </h4>
+            <p className="mt-2 text-xs text-[#535862]">
+              ต้องการลบ <strong>{deleteTarget.label}</strong> ออกจากระบบใช่หรือไม่?
+              {deleteTarget.kind === "branch"
+                ? " ประวัติบิลและเวชระเบียนเดิมจะยังคงอยู่ครบถ้วน"
+                : " ประวัติการตรวจเดิมจะยังคงอยู่ครบถ้วน"}
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleting}
+              >
+                ยกเลิก
+              </Button>
+              <Button
+                type="button"
+                variant="navy"
+                onClick={() => void handleConfirmDelete()}
+                disabled={deleting}
+              >
+                {deleting ? "กำลังลบ..." : "ยืนยันลบ"}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
