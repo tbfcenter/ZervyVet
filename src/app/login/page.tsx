@@ -3,16 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  ArrowRight,
-  CalendarCheck,
-  Eye,
-  EyeOff,
-  Lock,
-  MessageCircle,
-  Phone,
-  User,
-} from "lucide-react";
+import { Eye, EyeOff } from "lucide-react";
 import { toast } from "sonner";
 import {
   getSupabaseClient,
@@ -21,8 +12,6 @@ import {
 } from "@/lib/supabase";
 import { setDemoModeEnabled } from "@/lib/demo-supabase";
 import { usernameToAuthEmail } from "@/lib/auth-username";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ZervySplashLoader } from "@/components/ui/zervy-splash-loader";
 
 interface ClinicBrand {
@@ -49,6 +38,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [loginShake, setLoginShake] = useState(false);
   const [checkingSession, setCheckingSession] = useState(realDb);
   const [minSplashDone, setMinSplashDone] = useState(false);
@@ -109,6 +99,7 @@ export default function LoginPage() {
     if (!supabase || !authEmail || !password) return;
 
     setSubmitting(true);
+    setErrorMessage(null);
     try {
       const { error } = await supabase.auth.signInWithPassword({
         email: authEmail,
@@ -117,7 +108,7 @@ export default function LoginPage() {
 
       if (error) {
         if (error.message.toLowerCase().includes("invalid login credentials")) {
-          throw new Error("ชื่อผู้ใช้งานหรือรหัสผ่านไม่ถูกต้อง");
+          throw new Error("ชื่อผู้ใช้งานหรือรหัสผ่านไม่ถูกต้อง กรุณาตรวจสอบอีกครั้ง");
         }
         throw new Error(error.message);
       }
@@ -133,9 +124,11 @@ export default function LoginPage() {
       toast.success(`เข้าสู่ระบบสำเร็จ (${username.trim()})`);
       router.replace("/");
     } catch (err) {
+      const msg = err instanceof Error ? err.message : "เข้าสู่ระบบไม่สำเร็จ";
+      setErrorMessage(msg);
       setLoginShake(true);
       window.setTimeout(() => setLoginShake(false), 300);
-      toast.error(err instanceof Error ? err.message : "เข้าสู่ระบบไม่สำเร็จ");
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
@@ -145,26 +138,16 @@ export default function LoginPage() {
     return <ZervySplashLoader message="กำลังตรวจสอบสิทธิ์เข้าใช้งาน..." />;
   }
 
+  const hasCustomClinic =
+    Boolean(brand.clinic_name) && brand.clinic_name !== "Zervy Vet";
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#F6F9FA] lg:flex-row">
-      {/* Left Brand Panel */}
-      <div className="relative flex flex-col justify-between overflow-hidden bg-[#042130] px-5 py-5 text-white lg:w-[44%] lg:p-12">
-        {/* Architectural 45° Teal Brand Accent (Desktop, echoing Zervy cover banner) */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-14 top-0 hidden h-full w-28 -skew-x-12 bg-[#0D9488]/15 lg:block"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -right-24 top-0 hidden h-full w-16 -skew-x-12 bg-[#0F766E]/30 lg:block"
-        />
-
-        <div className="hidden lg:block" />
-
-        {/* Mobile Compact Header + Desktop Centered Brand Lockup */}
-        <div className="sf-enter relative z-10 flex items-center justify-between gap-3 lg:my-0 lg:flex-col lg:text-center">
-          <div className="flex items-center gap-3 lg:flex-col lg:gap-0">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/15 bg-[#042130] shadow-lg lg:h-28 lg:w-28 lg:rounded-2xl">
+    <div className="flex min-h-screen flex-col bg-[#F5F5F7] text-[#1D1D1F]">
+      {/* Architectural Top Bar */}
+      <header className="border-b border-[#E5E5EA] bg-white/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-5 sm:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[7px] border border-[#042130]/10 bg-[#042130]">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src="/zervy-logo.jpg"
@@ -172,94 +155,108 @@ export default function LoginPage() {
                 className="h-full w-full object-cover"
               />
             </div>
-
-            <div className="lg:mt-6">
-              <h1 className="text-lg font-bold leading-snug tracking-tight sm:text-xl lg:text-3xl">
-                Zervy Vet
-              </h1>
-              <p className="text-xs text-[#CBD5E1] lg:mt-2 lg:max-w-sm lg:text-sm">
-                ระบบบริหารจัดการคลินิกรักษาสัตว์
-              </p>
-            </div>
+            <span className="text-[15px] font-semibold tracking-[-0.01em] text-[#042130]">
+              Zervy Vet
+            </span>
+            <span
+              aria-hidden="true"
+              className="hidden h-3.5 w-px bg-[#D2D2D7] sm:block"
+            />
+            <span className="hidden truncate text-xs text-[#6E6E73] sm:inline">
+              ระบบบริหารจัดการคลินิกและโรงพยาบาลสัตว์
+            </span>
           </div>
 
           <Link
             href="/book"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#0D9488]/50 bg-[#0D9488]/20 px-3 py-1.5 text-xs font-semibold text-[#5EEAD4] hover:bg-[#0D9488]/30 lg:hidden"
+            className="shrink-0 text-xs font-medium text-[#0F766E] transition-colors hover:text-[#042130]"
           >
-            <CalendarCheck className="h-3.5 w-3.5" />
-            จองคิว
-          </Link>
-
-          {(brand.logo_url || (brand.clinic_name && brand.clinic_name !== "Zervy Vet")) && (
-            <div className="mt-6 hidden items-center gap-2.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-left lg:inline-flex">
-              {brand.logo_url && (
-                <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={brand.logo_url}
-                    alt={brand.clinic_name}
-                    className="max-h-full max-w-full object-contain"
-                  />
-                </div>
-              )}
-              <div className="min-w-0">
-                <p className="text-[10px] font-medium uppercase tracking-wide text-[#5EEAD4]">
-                  คลินิกที่ใช้งาน
-                </p>
-                <p className="truncate text-xs font-semibold text-white">
-                  {brand.clinic_name}
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="relative z-10 hidden flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-5 text-xs text-[#94A3B8] lg:flex">
-          <span>{brand.phone ? `โทร. ${brand.phone}` : "สำหรับบุคลากรคลินิก"}</span>
-          <Link
-            href="/book"
-            className="inline-flex items-center gap-1.5 font-semibold text-[#5EEAD4] hover:text-white"
-          >
-            <CalendarCheck className="h-3.5 w-3.5" />
-            หน้าจองคิวสำหรับลูกค้า
+            <span className="sm:hidden">จองคิวออนไลน์</span>
+            <span className="hidden sm:inline">
+              สำหรับเจ้าของสัตว์เลี้ยง: จองคิวออนไลน์
+            </span>
           </Link>
         </div>
-      </div>
+      </header>
 
-      {/* Right Form Panel */}
-      <div className="flex flex-1 items-center justify-center p-6 sm:p-10">
+      {/* Centered Sign-In Workspace */}
+      <main className="flex flex-1 items-center justify-center px-5 py-10 sm:py-16">
         <div
-          className={`sf-card sf-enter sf-enter-delay w-full max-w-md rounded-2xl bg-white p-7 sm:p-8 ${
+          className={`sf-enter w-full max-w-[400px] rounded-[18px] border border-[#E5E5EA] bg-white px-7 py-8 shadow-[0_2px_12px_rgba(4,33,48,0.04)] sm:px-9 sm:py-10 ${
             loginShake ? "sf-shake" : ""
           }`}
         >
-          <div className="mb-6">
-            <h2 className="text-xl font-bold text-[#042130]">เข้าสู่ระบบ</h2>
-            <p className="mt-1 text-xs text-[#535862]">
-              ลงชื่อเข้าใช้งานระบบคลินิก
-            </p>
+          {/* Identity Header */}
+          <div className="mb-7 flex flex-col items-center text-center">
+            {brand.logo_url ? (
+              <div className="mb-4 flex h-14 w-14 items-center justify-center overflow-hidden rounded-[14px] border border-[#E5E5EA] bg-white p-1.5">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={brand.logo_url}
+                  alt={brand.clinic_name}
+                  className="max-h-full max-w-full object-contain"
+                />
+              </div>
+            ) : (
+              <div className="mb-4 flex h-14 w-14 items-center justify-center overflow-hidden rounded-[14px] border border-[#042130]/10 bg-[#042130]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/zervy-logo.jpg"
+                  alt="Zervy Vet"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            )}
+
+            <h1 className="text-[22px] font-semibold tracking-[-0.015em] text-[#042130]">
+              ลงชื่อเข้าใช้งาน
+            </h1>
+
+            {hasCustomClinic ? (
+              <div className="mt-1.5 space-y-0.5">
+                <p className="text-[13px] font-medium text-[#1D1D1F]">
+                  {brand.clinic_name}
+                </p>
+                <p className="text-xs text-[#6E6E73]">
+                  สำหรับสัตวแพทย์และบุคลากรคลินิก
+                </p>
+              </div>
+            ) : (
+              <p className="mt-1.5 text-[13px] text-[#6E6E73]">
+                สำหรับสัตวแพทย์และบุคลากรคลินิก
+              </p>
+            )}
           </div>
 
           {!realDb && (
-            <div className="mb-5 rounded-xl border border-[#99F6E4] bg-[#F6F9FA] p-4 text-xs text-[#535862]">
+            <div className="mb-6 rounded-[12px] border border-[#D2D2D7] bg-[#F5F5F7] p-4 text-xs text-[#515154]">
               <p className="font-semibold text-[#042130]">
-                {demoMode ? "กำลังใช้งานโหมดทดลอง" : "ยังไม่ได้เชื่อมต่อฐานข้อมูลจริง"}
+                {demoMode
+                  ? "กำลังใช้งานโหมดทดลอง"
+                  : "ยังไม่ได้เชื่อมต่อฐานข้อมูลจริง"}
               </p>
-              <p className="mt-1">
-                สามารถเข้าทดสอบระบบด้วยข้อมูลจำลองได้ทันทีโดยไม่ต้องล็อกอิน
+              <p className="mt-1 leading-relaxed">
+                สามารถเข้าทดสอบระบบด้วยข้อมูลจำลองได้ทันทีโดยไม่ต้องลงชื่อเข้าใช้
               </p>
-              <Button
+              <button
                 type="button"
-                className="mt-3 w-full"
                 onClick={() => {
                   setDemoModeEnabled(true);
                   router.replace("/");
                 }}
+                className="mt-3 flex h-10 w-full items-center justify-center rounded-[10px] bg-[#0F766E] px-4 text-xs font-medium text-white transition-colors hover:bg-[#115E59]"
               >
-                เข้าสู่ระบบโหมดทดลอง
-                <ArrowRight className="h-4 w-4" />
-              </Button>
+                เข้าใช้งานโหมดทดลอง
+              </button>
+            </div>
+          )}
+
+          {errorMessage && (
+            <div
+              role="alert"
+              className="mb-5 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2.5 text-xs leading-relaxed text-[#991B1B]"
+            >
+              {errorMessage}
             </div>
           )}
 
@@ -267,52 +264,54 @@ export default function LoginPage() {
             <div>
               <label
                 htmlFor="login-username"
-                className="mb-1.5 block text-xs font-semibold text-[#042130]"
+                className="mb-1.5 block text-[13px] font-medium text-[#1D1D1F]"
               >
                 ชื่อผู้ใช้งาน
               </label>
-              <div className="relative">
-                <User className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#666666]" />
-                <Input
-                  id="login-username"
-                  type="text"
-                  required
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="กรอกชื่อผู้ใช้งาน"
-                  className="pl-10"
-                />
-              </div>
+              <input
+                id="login-username"
+                type="text"
+                required
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={username}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                placeholder="กรอกชื่อผู้ใช้งาน"
+                className="h-11 w-full rounded-[10px] border border-[#D2D2D7] bg-white px-3.5 text-[14px] text-[#1D1D1F] placeholder:text-[#86868B] transition-colors focus:border-[#042130] focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
+              />
             </div>
 
             <div>
               <label
                 htmlFor="login-password"
-                className="mb-1.5 block text-xs font-semibold text-[#042130]"
+                className="mb-1.5 block text-[13px] font-medium text-[#1D1D1F]"
               >
                 รหัสผ่าน
               </label>
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#666666]" />
-                <Input
+                <input
                   id="login-password"
                   type={showPassword ? "text" : "password"}
                   required
                   autoComplete="current-password"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
                   placeholder="กรอกรหัสผ่าน"
-                  className="pl-10 pr-11"
+                  className="h-11 w-full rounded-[10px] border border-[#D2D2D7] bg-white pl-3.5 pr-11 text-[14px] text-[#1D1D1F] placeholder:text-[#86868B] transition-colors focus:border-[#042130] focus:outline-none focus:ring-3 focus:ring-[#0D9488]/12"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
                   aria-label={showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน"}
-                  className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+                  className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-[7px] text-[#6E6E73] transition-colors hover:bg-[#F5F5F7] hover:text-[#1D1D1F]"
                 >
                   {showPassword ? (
                     <EyeOff className="h-4 w-4" />
@@ -324,52 +323,67 @@ export default function LoginPage() {
             </div>
 
             <div className="flex items-center justify-between pt-0.5">
-              <label className="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-[#535862]">
+              <label className="inline-flex cursor-pointer select-none items-center gap-2 text-xs text-[#515154]">
                 <input
                   type="checkbox"
                   checked={rememberUsername}
                   onChange={(e) => setRememberUsername(e.target.checked)}
-                  className="h-4 w-4 rounded border-[#CCCCCC] accent-[#0D9488]"
+                  className="h-4 w-4 rounded border-[#C7C7CC] accent-[#042130]"
                 />
                 <span>จดจำชื่อผู้ใช้งาน</span>
               </label>
             </div>
 
-            <Button
-              type="submit"
-              disabled={submitting || !realDb}
-              className="w-full"
-            >
-              {submitting ? "กำลังตรวจสอบ..." : "เข้าสู่ระบบ"}
-              <ArrowRight className="h-4 w-4" />
-            </Button>
-          </form>
-
-          <div className="mt-6 border-t border-[#E5E5E5] pt-4 text-center">
-            <p className="text-[11px] text-[#666666]">
-              พบปัญหาการเข้าใช้งาน? ติดต่อทีมงาน Zervy
-            </p>
-            <div className="mt-2.5 grid grid-cols-2 gap-2">
-              <a
-                href="https://line.me/R/ti/p/@454mnupe"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#99F6E4] bg-[#F0FDFA] px-3 text-xs font-semibold text-[#0F766E] transition-colors hover:bg-[#CCFBF1]"
+            <div className="pt-1.5">
+              <button
+                type="submit"
+                disabled={submitting || !realDb}
+                className="flex h-11 w-full items-center justify-center rounded-[10px] bg-[#042130] px-4 text-[14px] font-medium text-white transition-colors hover:bg-[#093247] active:bg-[#031824] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-                แชท LINE
-              </a>
-              <a
-                href="tel:0924096447"
-                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-full border border-[#E5E5E5] bg-white px-3 text-xs font-semibold text-[#042130] transition-colors hover:bg-[#F6F9FA]"
-              >
-                <Phone className="h-3.5 w-3.5 shrink-0 text-[#0D9488]" />
-                092-409-6447
-              </a>
+                {submitting ? "กำลังตรวจสอบสิทธิ์..." : "เข้าสู่ระบบ"}
+              </button>
             </div>
+          </form>
+        </div>
+      </main>
+
+      {/* Institutional Utility Footer */}
+      <footer className="border-t border-[#E5E5EA] bg-[#F5F5F7]">
+        <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-2 px-5 py-4 text-xs text-[#6E6E73] sm:flex-row sm:px-8">
+          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+            <span className="font-medium text-[#1D1D1F]">Zervy Vet</span>
+            {brand.phone && (
+              <>
+                <span aria-hidden="true" className="text-[#C7C7CC]">
+                  ·
+                </span>
+                <span>คลินิกโทร. {brand.phone}</span>
+              </>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
+            <span>ฝ่ายดูแลระบบ:</span>
+            <a
+              href="https://line.me/R/ti/p/@454mnupe"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[#0F766E] underline-offset-4 transition-colors hover:text-[#042130] hover:underline"
+            >
+              แชท LINE
+            </a>
+            <span aria-hidden="true" className="text-[#C7C7CC]">
+              ·
+            </span>
+            <a
+              href="tel:0924096447"
+              className="font-medium tabular-nums text-[#1D1D1F] underline-offset-4 transition-colors hover:text-[#0F766E] hover:underline"
+            >
+              092-409-6447
+            </a>
           </div>
         </div>
-      </div>
+      </footer>
     </div>
   );
 }
