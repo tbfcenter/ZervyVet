@@ -5,14 +5,17 @@ import Link from "next/link";
 import {
   Bell,
   Calendar,
+  CalendarClock,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Database,
   ExternalLink,
   Plus,
   Printer,
   X,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
@@ -78,6 +81,13 @@ export function AppointmentsView() {
   const [queueType, setQueueType] = useState<AppointmentQueueType>("medical");
   const [reason, setReason] = useState("");
   const [saving, setSaving] = useState(false);
+
+  // Reschedule online booking modal
+  const [rescheduleTarget, setRescheduleTarget] = useState<OnlineBooking | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState("");
+  const [rescheduleTime, setRescheduleTime] = useState("10:00");
+  const [rescheduleNote, setRescheduleNote] = useState("");
+  const [rescheduling, setRescheduling] = useState(false);
 
   const loadData = useCallback(async () => {
     const supabase = getSupabaseClient();
@@ -318,6 +328,101 @@ export function AppointmentsView() {
     }
   }
 
+  function openRescheduleModal(booking: OnlineBooking) {
+    setRescheduleTarget(booking);
+    setRescheduleDate(booking.preferred_date);
+    setRescheduleTime(booking.preferred_time?.slice(0, 5) || "10:00");
+    setRescheduleNote("");
+  }
+
+  async function handleConfirmReschedule(e: React.FormEvent) {
+    e.preventDefault();
+    if (!rescheduleTarget || !rescheduleDate) return;
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    setRescheduling(true);
+    try {
+      const updatedSymptoms = [
+        rescheduleTarget.symptoms,
+        rescheduleNote.trim() ? `[เลื่อนคิว/Rescheduled: ${rescheduleNote.trim()}]` : "[เลื่อนคิวโดยคลินิก / Rescheduled]",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+      const updatedBooking: OnlineBooking = {
+        ...rescheduleTarget,
+        preferred_date: rescheduleDate,
+        preferred_time: rescheduleTime,
+        symptoms: updatedSymptoms,
+      };
+
+      await supabase
+        .from("online_bookings")
+        .update({
+          preferred_date: rescheduleDate,
+          preferred_time: rescheduleTime,
+          symptoms: updatedSymptoms,
+        })
+        .eq("id", rescheduleTarget.id);
+
+      await handleApproveOnlineBooking(updatedBooking);
+      setRescheduleTarget(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "เลื่อนคิวไม่สำเร็จ");
+    } finally {
+      setRescheduling(false);
+    }
+  }
+
+  async function handleRejectOnlineBooking(booking: OnlineBooking) {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    const { error } = await supabase
+      .from("online_bookings")
+      .update({ status: "rejected" })
+      .eq("id", booking.id);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success(`ยกเลิกคำขอจองของ ${booking.pet_name} แล้ว`);
+    await Promise.all([loadData(), refreshQueueCounts()]);
+  }
+
+  async function handleCopyBookingMessage(
+    booking: OnlineBooking,
+    lang: "th" | "en"
+  ) {
+    const clinicName = settings.clinic_name || "Zervy Vet";
+    const statusUrl =
+      typeof window !== "undefined" ? `${window.location.origin}/book` : "/book";
+    const timeStr = booking.preferred_time?.slice(0, 5) || "-";
+    const svcTh = QUEUE_TYPE_LABEL[booking.service_type];
+    const svcEnMap: Record<AppointmentQueueType, string> = {
+      medical: "Medical Checkup (OPD)",
+      vaccine: "Vaccination",
+      grooming: "Grooming & Spa",
+      boarding: "Pet Boarding",
+    };
+
+    const text =
+      lang === "th"
+        ? `ยืนยันนัดหมายจาก ${clinicName}\nสัตว์เลี้ยง: ${booking.pet_name}\nบริการ: ${svcTh}\nวันที่: ${formatThaiDate(booking.preferred_date)} เวลา ${timeStr} น.\nตรวจสอบสถานะคิวได้ที่: ${statusUrl}`
+        : `Appointment Confirmation - ${clinicName}\nPet: ${booking.pet_name}\nService: ${svcEnMap[booking.service_type]}\nDate & Time: ${booking.preferred_date} at ${timeStr}\nCheck booking status: ${statusUrl}`;
+
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(
+        lang === "th"
+          ? "คัดลอกข้อความแจ้งลูกค้า (ภาษาไทย) แล้ว"
+          : "Copied English confirmation message"
+      );
+    } catch {
+      toast.error("ไม่สามารถคัดลอกข้อความได้");
+    }
+  }
+
   async function handleArrived(appt: AppointmentWithRel) {
     const supabase = getSupabaseClient();
     if (!supabase) return;
@@ -475,14 +580,52 @@ export function AppointmentsView() {
                         {b.symptoms ? ` · ${b.symptoms}` : ""}
                       </p>
                     </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => void handleApproveOnlineBooking(b)}
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      อนุมัติลงตารางนัด
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void handleCopyBookingMessage(b, "th")}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        แจ้ง TH
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void handleCopyBookingMessage(b, "en")}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        แจ้ง EN
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openRescheduleModal(b)}
+                      >
+                        <CalendarClock className="h-3.5 w-3.5" />
+                        เลื่อนคิว
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void handleRejectOnlineBooking(b)}
+                      >
+                        <XCircle className="h-3.5 w-3.5 text-[#B42318]" />
+                        ยกเลิก
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => void handleApproveOnlineBooking(b)}
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        อนุมัติลงตารางนัด
+                      </Button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -702,6 +845,83 @@ export function AppointmentsView() {
             )}
           </CardBody>
         </Card>
+      )}
+
+      {/* Modal: Reschedule Online Booking */}
+      {rescheduleTarget && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/55 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="sf-card w-full max-w-md rounded-2xl bg-white">
+            <div className="flex items-center justify-between border-b border-[#E5E5E5] px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-[#042130]">
+                  เลื่อนวัน-เวลาคิวออนไลน์
+                </h3>
+                <p className="text-xs text-[#535862]">
+                  {rescheduleTarget.pet_name} · {rescheduleTarget.owner_name} ({rescheduleTarget.phone})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRescheduleTarget(null)}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form onSubmit={handleConfirmReschedule} className="space-y-4 p-6">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#042130]">
+                    วันที่ใหม่ *
+                  </label>
+                  <Input
+                    type="date"
+                    required
+                    value={rescheduleDate}
+                    onChange={(e) => setRescheduleDate(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#042130]">
+                    เวลาใหม่ *
+                  </label>
+                  <Input
+                    type="time"
+                    required
+                    value={rescheduleTime}
+                    onChange={(e) => setRescheduleTime(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#042130]">
+                  หมายเหตุถึงลูกค้า (แสดงในหน้าเช็คสถานะคิว)
+                </label>
+                <Input
+                  value={rescheduleNote}
+                  onChange={(e) => setRescheduleNote(e.target.value)}
+                  placeholder="เช่น ขยับเป็น 15:00 น. / Moved to 15:00 per doctor schedule"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setRescheduleTarget(null)}
+                >
+                  ยกเลิก
+                </Button>
+                <Button type="submit" disabled={rescheduling}>
+                  {rescheduling ? "กำลังบันทึก..." : "ยืนยันเลื่อนและอนุมัติคิว"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* Modal: Add Appointment */}
