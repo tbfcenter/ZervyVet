@@ -608,7 +608,7 @@ export default function PublicBookingPage() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto -mt-4 max-w-4xl px-4 sm:px-6">
+      <main className="mx-auto mt-6 max-w-4xl px-4 sm:px-6">
         {activeTab === "status" ? (
           /* Booking Status Tracker */
           <div className="sf-card mx-auto max-w-2xl rounded-2xl bg-white p-5 sm:p-7">
