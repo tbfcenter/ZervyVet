@@ -59,7 +59,7 @@ const STATUS_LABEL: Record<string, string> = {
 
 export function AppointmentsView() {
   const configured = isSupabaseConfigured();
-  const { settings } = useClinic();
+  const { settings, activeBranchId, currentStaff, refreshQueueCounts } = useClinic();
   const [appointments, setAppointments] = useState<AppointmentWithRel[]>([]);
   const [onlineBookings, setOnlineBookings] = useState<OnlineBooking[]>([]);
   const [pets, setPets] = useState<PetOption[]>([]);
@@ -87,28 +87,36 @@ export function AppointmentsView() {
     }
 
     setLoading(true);
-    const [apptRes, petRes, bookRes] = await Promise.all([
-      supabase
-        .from("appointments")
-        .select(
-          `
-          *,
-          pets:pet_id (id, hn_code, name, status),
-          owners:owner_id (id, full_name, phone, line_user_id)
+    let apptQ = supabase
+      .from("appointments")
+      .select(
         `
-        )
-        .order("appointment_date", { ascending: true })
-        .order("appointment_time", { ascending: true }),
+        *,
+        pets:pet_id (id, hn_code, name, status),
+        owners:owner_id (id, full_name, phone, line_user_id)
+      `
+      )
+      .order("appointment_date", { ascending: true })
+      .order("appointment_time", { ascending: true });
+    let bookQ = supabase
+      .from("online_bookings")
+      .select("*")
+      .eq("status", "pending")
+      .order("created_at", { ascending: false });
+
+    if (activeBranchId !== "all") {
+      apptQ = apptQ.eq("branch_id", activeBranchId);
+      bookQ = bookQ.eq("branch_id", activeBranchId);
+    }
+
+    const [apptRes, petRes, bookRes] = await Promise.all([
+      apptQ,
       supabase
         .from("pets")
         .select("*, owners:owner_id (id, full_name, phone)")
         .eq("status", "active")
         .order("name", { ascending: true }),
-      supabase
-        .from("online_bookings")
-        .select("*")
-        .eq("status", "pending")
-        .order("created_at", { ascending: false }),
+      bookQ,
     ]);
 
     if (!apptRes.error) {
@@ -117,7 +125,7 @@ export function AppointmentsView() {
     if (!petRes.error) setPets((petRes.data ?? []) as PetOption[]);
     if (!bookRes.error) setOnlineBookings((bookRes.data ?? []) as OnlineBooking[]);
     setLoading(false);
-  }, []);
+  }, [activeBranchId]);
 
   useEffect(() => {
     void loadData();
@@ -163,7 +171,10 @@ export function AppointmentsView() {
 
     setSaving(true);
     try {
+      const targetBranchId =
+        activeBranchId === "all" ? (currentStaff.branch_id ?? null) : activeBranchId;
       const { error } = await supabase.from("appointments").insert({
+        branch_id: targetBranchId,
         pet_id: pet.id,
         owner_id: pet.owner_id,
         appointment_date: apptDate,
@@ -176,7 +187,7 @@ export function AppointmentsView() {
       toast.success("บันทึกนัดหมายแล้ว");
       setAddOpen(false);
       setReason("");
-      await loadData();
+      await Promise.all([loadData(), refreshQueueCounts()]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "บันทึกนัดหมายไม่สำเร็จ");
     } finally {
@@ -283,6 +294,9 @@ export function AppointmentsView() {
       }
 
       await supabase.from("appointments").insert({
+        branch_id:
+          booking.branch_id ??
+          (activeBranchId === "all" ? (currentStaff.branch_id ?? null) : activeBranchId),
         pet_id: petIdToUse,
         owner_id: ownerId,
         appointment_date: booking.preferred_date,
@@ -298,7 +312,7 @@ export function AppointmentsView() {
         .eq("id", booking.id);
 
       toast.success(`อนุมัติคิวออนไลน์ของ ${booking.pet_name} แล้ว`);
-      await loadData();
+      await Promise.all([loadData(), refreshQueueCounts()]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "อนุมัติคิวไม่สำเร็จ");
     }
@@ -317,6 +331,10 @@ export function AppointmentsView() {
       const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
       const startOfDay = getBangkokStartOfDayIso();
 
+      const targetBranchId =
+        appt.branch_id ??
+        (activeBranchId === "all" ? (currentStaff.branch_id ?? null) : activeBranchId);
+
       if (appt.queue_type === "grooming") {
         const { count } = await supabase
           .from("grooming_orders")
@@ -325,6 +343,7 @@ export function AppointmentsView() {
 
         const queueNo = `G-${String((count ?? 0) + 1).padStart(3, "0")}`;
         await supabase.from("grooming_orders").insert({
+          branch_id: targetBranchId,
           queue_no: queueNo,
           pet_id: appt.pet_id,
           owner_id: appt.owner_id,
@@ -340,6 +359,7 @@ export function AppointmentsView() {
 
         const visitNo = `VN-${yyyymmdd}-${String((count ?? 0) + 1).padStart(3, "0")}`;
         await supabase.from("visits").insert({
+          branch_id: targetBranchId,
           visit_no: visitNo,
           pet_id: appt.pet_id,
           owner_id: appt.owner_id,
@@ -350,7 +370,7 @@ export function AppointmentsView() {
         toast.success(`ส่งเข้าคิว OPD (${visitNo}) แล้ว`);
       }
 
-      await loadData();
+      await Promise.all([loadData(), refreshQueueCounts()]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "ส่งเข้าคิวไม่สำเร็จ");
     }

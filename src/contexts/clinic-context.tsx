@@ -185,8 +185,8 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
         const loginEmail = sessionData.session?.user?.email ?? "";
         const loginUser = formatDisplayUsername(loginEmail).toLowerCase();
 
-        // Priority: 1) saved staff selection, 2) logged-in username match, 3) first staff
-        const authMatch = loginUser
+        // Priority on real auth: 1) logged-in username/role match, 2) saved staff selection, 3) first staff
+        const exactMatch = loginUser
           ? list.find((s) => {
               const name = (s.full_name ?? "").toLowerCase();
               const pin = (s.pin_code ?? "").toLowerCase();
@@ -197,8 +197,31 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
               );
             })
           : undefined;
+        const rolePrefixMatch =
+          !exactMatch && loginUser
+            ? list.find((s) => {
+                if (loginUser === "admin" || loginUser.startsWith("owner")) {
+                  return s.role === "admin";
+                }
+                if (loginUser.startsWith("vet") || loginUser.startsWith("doc")) {
+                  return s.role === "vet";
+                }
+                if (
+                  loginUser.startsWith("counter") ||
+                  loginUser.startsWith("recep") ||
+                  loginUser.startsWith("cashier")
+                ) {
+                  return s.role === "reception";
+                }
+                if (loginUser.startsWith("groom")) {
+                  return s.role === "groomer";
+                }
+                return false;
+              })
+            : undefined;
+        const authMatch = exactMatch ?? rolePrefixMatch;
         const found =
-          list.find((s) => s.id === savedStaffId) ?? authMatch ?? list[0];
+          authMatch ?? list.find((s) => s.id === savedStaffId) ?? list[0];
         setCurrentStaff(found);
       }
     }
@@ -435,6 +458,9 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     const supabase = getSupabaseClient();
     if (realDb && supabase) {
       await supabase.auth.signOut();
+    }
+    if (typeof window !== "undefined") {
+      window.localStorage.removeItem("vetclinic_staff_id");
     }
     setAuthUser(null);
   }, [realDb]);

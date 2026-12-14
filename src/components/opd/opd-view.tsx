@@ -201,7 +201,7 @@ export function OpdView() {
     try {
       const startOfDay = getBangkokStartOfDayIso();
 
-      const { data, error: err } = await supabase
+      let q = supabase
         .from("visits")
         .select(
           `
@@ -212,6 +212,12 @@ export function OpdView() {
         )
         .gte("created_at", startOfDay)
         .order("created_at", { ascending: true });
+
+      if (activeBranchId !== "all") {
+        q = q.eq("branch_id", activeBranchId);
+      }
+
+      const { data, error: err } = await q;
 
       if (err) throw new Error(err.message);
 
@@ -225,7 +231,7 @@ export function OpdView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeBranchId]);
 
   useEffect(() => {
     void loadQueue();
@@ -450,6 +456,10 @@ export function OpdView() {
       const { error: admErr } = await supabase.from("ipd_admissions").insert({
         visit_id: selectedVisit.id,
         pet_id: selectedVisit.pet_id,
+        branch_id:
+          activeBranchId === "all"
+            ? (selectedVisit.branch_id ?? currentStaff.branch_id ?? null)
+            : activeBranchId,
         cage_id: freeCage?.id ?? null,
         primary_vet_name: vetName.trim() || selectedVisit.vet_name || null,
         treatment_plan: plan.trim() || selectedVisit.plan || null,

@@ -40,7 +40,7 @@ const ACTIVE_COLUMNS: Array<{ status: GroomingStatus; label: string; next?: Groo
 
 export function GroomingView() {
   const configured = isSupabaseConfigured();
-  const { settings, staffList, currentStaff, refreshQueueCounts } = useClinic();
+  const { settings, staffList, currentStaff, activeBranchId, refreshQueueCounts } = useClinic();
   const groomers = staffList.filter((s) => s.role === "groomer" || s.role === "admin");
 
   const [orders, setOrders] = useState<GroomingWithRel[]>([]);
@@ -73,15 +73,21 @@ export function GroomingView() {
     setLoading(true);
     const startOfDay = getBangkokStartOfDayIso();
 
+    let ordQ = supabase
+      .from("grooming_orders")
+      .select(
+        "*, pets:pet_id (id, name, hn_code), owners:owner_id (id, full_name, phone, line_user_id)"
+      )
+      .gte("created_at", startOfDay)
+      .neq("status", "cancelled")
+      .order("created_at", { ascending: true });
+
+    if (activeBranchId !== "all") {
+      ordQ = ordQ.eq("branch_id", activeBranchId);
+    }
+
     const [ordRes, petRes] = await Promise.all([
-      supabase
-        .from("grooming_orders")
-        .select(
-          "*, pets:pet_id (id, name, hn_code), owners:owner_id (id, full_name, phone, line_user_id)"
-        )
-        .gte("created_at", startOfDay)
-        .neq("status", "cancelled")
-        .order("created_at", { ascending: true }),
+      ordQ,
       supabase
         .from("pets")
         .select("*, owners:owner_id (id, full_name)")
@@ -92,7 +98,7 @@ export function GroomingView() {
     if (!ordRes.error) setOrders((ordRes.data ?? []) as GroomingWithRel[]);
     if (!petRes.error) setPets((petRes.data ?? []) as PetOption[]);
     setLoading(false);
-  }, []);
+  }, [activeBranchId]);
 
   useEffect(() => {
     void loadData();
@@ -108,7 +114,10 @@ export function GroomingView() {
     try {
       const queueNo = `G-${String(orders.length + 1).padStart(3, "0")}`;
       const chosenGroomer = groomers.find((g) => g.id === groomerId);
+      const targetBranchId =
+        activeBranchId === "all" ? (currentStaff.branch_id ?? null) : activeBranchId;
       const { error } = await supabase.from("grooming_orders").insert({
+        branch_id: targetBranchId,
         queue_no: queueNo,
         pet_id: pet.id,
         owner_id: pet.owner_id,
@@ -189,6 +198,9 @@ export function GroomingView() {
       const { data: visit, error: vErr } = await supabase
         .from("visits")
         .insert({
+          branch_id:
+            order.branch_id ??
+            (activeBranchId === "all" ? (currentStaff.branch_id ?? null) : activeBranchId),
           visit_no: visitNo,
           pet_id: order.pet_id,
           owner_id: order.owner_id,

@@ -4,9 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import { Ban, Calculator, CheckCircle2, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { restoreStockFromVoid } from "@/lib/inventory-fefo";
 import { useClinic } from "@/contexts/clinic-context";
 import { PAYMENT_METHOD_TH, PAYMENT_STATUS_TH } from "@/lib/labels";
-import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
+import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type { DailyExpense, Invoice, ShiftClosing } from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -25,7 +26,8 @@ export function ShiftClosingPanel({
   onInvoiceVoided,
 }: ShiftClosingPanelProps) {
   const configured = isSupabaseConfigured();
-  const { settings, currentStaff, canVoidInvoice, logAudit, activeBranchId } = useClinic();
+  const { settings, currentStaff, canVoidInvoice, logAudit, activeBranchId, refreshQueueCounts } =
+    useClinic();
 
   const [closings, setClosings] = useState<ShiftClosing[]>([]);
   const [shiftName, setShiftName] = useState("ปิดกะเย็น");
@@ -76,7 +78,7 @@ export function ShiftClosingPanel({
     try {
       const { error } = await supabase.from("shift_closings").insert({
         branch_id: activeBranchId === "all" ? null : activeBranchId,
-        closing_date: new Date().toISOString().slice(0, 10),
+        closing_date: getBangkokTodayIso(),
         shift_name: shiftName.trim() || "กะปกติ",
         closed_by: currentStaff.full_name,
         system_cash: systemCash,
@@ -124,17 +126,54 @@ export function ShiftClosingPanel({
 
       if (error) throw new Error(error.message);
 
+      // คืนสต็อกยา/สินค้ากลับเข้าคลังอัตโนมัติ (รองรับทั้งบิลห้องตรวจและบิลขายหน้าร้าน POS)
+      const stockRefId = voidTarget.visit_id ?? voidTarget.id;
+      const restoredCount = await restoreStockFromVoid(
+        supabase,
+        stockRefId,
+        voidTarget.invoice_no
+      );
+
+      // คืนยอดมัดจำให้เจ้าของสัตว์เลี้ยงกรณีบิลมีการหักเงินมัดจำไว้
+      if (Number(voidTarget.deposit_used ?? 0) > 0 && voidTarget.owner_id) {
+        const refundDep = Number(voidTarget.deposit_used);
+        const { data: ownRow } = await supabase
+          .from("owners")
+          .select("id, deposit_balance")
+          .eq("id", voidTarget.owner_id)
+          .maybeSingle();
+        if (ownRow) {
+          const curDep = Number((ownRow as { deposit_balance: number }).deposit_balance ?? 0);
+          await supabase
+            .from("owners")
+            .update({ deposit_balance: Number((curDep + refundDep).toFixed(2)) })
+            .eq("id", voidTarget.owner_id);
+          await supabase.from("owner_deposits").insert({
+            owner_id: voidTarget.owner_id,
+            amount: refundDep,
+            transaction_type: "deposit_in",
+            ref_invoice_id: voidTarget.id,
+            payment_method: voidTarget.payment_method,
+            note: `คืนเงินมัดจำจากการยกเลิกบิล ${voidTarget.invoice_no}`,
+          });
+        }
+      }
+
       await logAudit({
         action: "void_invoice",
         entityType: "invoices",
         entityId: voidTarget.invoice_no,
-        details: `ยกเลิกบิล ${voidTarget.invoice_no} ยอด ${voidTarget.paid_amount} เหตุผล: ${voidReason.trim()}`,
+        details: `ยกเลิกบิล ${voidTarget.invoice_no} ยอด ${voidTarget.paid_amount}${restoredCount > 0 ? ` (คืนสต็อก ${restoredCount} รายการ)` : ""} เหตุผล: ${voidReason.trim()}`,
       });
 
-      toast.success(`ยกเลิกใบเสร็จ ${voidTarget.invoice_no} เรียบร้อย`);
+      toast.success(
+        restoredCount > 0
+          ? `ยกเลิกใบเสร็จ ${voidTarget.invoice_no} และคืนสต็อก ${restoredCount} รายการเข้าคลังแล้ว`
+          : `ยกเลิกใบเสร็จ ${voidTarget.invoice_no} เรียบร้อย`
+      );
       setVoidTarget(null);
       setVoidReason("");
-      await onInvoiceVoided();
+      await Promise.all([onInvoiceVoided(), refreshQueueCounts()]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "ยกเลิกใบเสร็จไม่สำเร็จ");
     }

@@ -93,29 +93,35 @@ export function BillingView() {
     const todayIso = getBangkokTodayIso();
     const startOfDay = getBangkokStartOfDayIso();
 
-    const [visitsRes, invRes, expRes] = await Promise.all([
-      supabase
-        .from("visits")
-        .select(
-          `
-          *,
-          pets:pet_id (id, hn_code, name),
-          owners:owner_id (id, member_code, full_name, phone, discount_percent, deposit_balance)
+    let visitsQ = supabase
+      .from("visits")
+      .select(
         `
-        )
-        .eq("status", "ready_for_payment")
-        .order("updated_at", { ascending: false }),
-      supabase
-        .from("invoices")
-        .select("*")
-        .gte("issued_at", startOfDay)
-        .order("issued_at", { ascending: false }),
-      supabase
-        .from("daily_expenses")
-        .select("*")
-        .eq("expense_date", todayIso)
-        .order("created_at", { ascending: false }),
-    ]);
+        *,
+        pets:pet_id (id, hn_code, name),
+        owners:owner_id (id, member_code, full_name, phone, discount_percent, deposit_balance)
+      `
+      )
+      .eq("status", "ready_for_payment")
+      .order("updated_at", { ascending: false });
+    let invQ = supabase
+      .from("invoices")
+      .select("*")
+      .gte("issued_at", startOfDay)
+      .order("issued_at", { ascending: false });
+    let expQ = supabase
+      .from("daily_expenses")
+      .select("*")
+      .eq("expense_date", todayIso)
+      .order("created_at", { ascending: false });
+
+    if (activeBranchId !== "all") {
+      visitsQ = visitsQ.eq("branch_id", activeBranchId);
+      invQ = invQ.eq("branch_id", activeBranchId);
+      expQ = expQ.eq("branch_id", activeBranchId);
+    }
+
+    const [visitsRes, invRes, expRes] = await Promise.all([visitsQ, invQ, expQ]);
 
     if (!visitsRes.error) {
       const list = (visitsRes.data ?? []) as PendingVisit[];
@@ -127,7 +133,7 @@ export function BillingView() {
     if (!invRes.error) setTodayInvoices((invRes.data ?? []) as Invoice[]);
     if (!expRes.error) setTodayExpenses((expRes.data ?? []) as DailyExpense[]);
     setLoading(false);
-  }, []);
+  }, [activeBranchId]);
 
   useEffect(() => {
     void loadBillingData();
@@ -272,8 +278,12 @@ export function BillingView() {
 
     setSavingExp(true);
     try {
-      const todayIso = new Date().toISOString().slice(0, 10);
+      const todayIso = getBangkokTodayIso();
       const { error } = await supabase.from("daily_expenses").insert({
+        branch_id:
+          activeBranchId === "all"
+            ? (currentStaff.branch_id ?? null)
+            : activeBranchId,
         expense_date: todayIso,
         category: expCategory,
         description: expDesc.trim(),

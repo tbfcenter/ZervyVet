@@ -16,7 +16,6 @@ import {
   FileText,
   FlaskConical,
   Home,
-  KeyRound,
   LogOut,
   Menu,
   MessageCircle,
@@ -29,6 +28,8 @@ import {
   Scissors,
   Search,
   Settings,
+  ShieldAlert,
+  ShieldCheck,
   Stethoscope,
   X,
 } from "lucide-react";
@@ -80,7 +81,15 @@ function SidebarContent({
 }) {
   const realDb = isRealSupabaseConfigured();
   const demoActive = isDemoModeActive();
-  const { settings, currentStaff, authUser, queueCounts } = useClinic();
+  const {
+    settings,
+    currentStaff,
+    authUser,
+    queueCounts,
+    branches,
+    activeBranchId,
+    setActiveBranchId,
+  } = useClinic();
 
   // Secondary groups can be folded to keep sidebar concise on smaller laptop screens
   const [foldedGroups, setFoldedGroups] = useState<Record<string, boolean>>({});
@@ -158,6 +167,32 @@ function SidebarContent({
           </button>
         )}
       </div>
+
+      {/* Mobile Branch Picker (visible inside drawer on small screens where topbar hides it) */}
+      {!collapsed && branches.length > 0 && (
+        <div className="border-b border-[#68777F]/20 px-4 py-2.5 sm:hidden">
+          <label
+            htmlFor="mobile-branch-picker"
+            className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#94A3B8]"
+          >
+            <Building2 className="h-3 w-3 text-[#5EEAD4]" />
+            สาขาที่แสดงผล
+          </label>
+          <select
+            id="mobile-branch-picker"
+            value={activeBranchId}
+            onChange={(e) => setActiveBranchId(e.target.value)}
+            className="min-h-[34px] w-full rounded-lg border border-white/15 bg-[#031D2A] px-2.5 text-xs font-semibold text-white"
+          >
+            <option value="all">ทุกสาขา</option>
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.code} · {b.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       {/* Expand button when collapsed */}
       {onToggleCollapse && collapsed && (
@@ -461,7 +496,6 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
     branches,
     activeBranchId,
     setActiveBranchId,
-    switchStaffByPin,
     refreshQueueCounts,
   } = useClinic();
 
@@ -477,9 +511,7 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(t);
   }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [pinModalOpen, setPinModalOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [pinInput, setPinInput] = useState("");
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -528,7 +560,6 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
       }
       if (e.key === "Escape") {
         setMobileOpen(false);
-        setPinModalOpen(false);
         setSearchOpen(false);
       }
     }
@@ -563,19 +594,7 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  function handlePinSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const res = switchStaffByPin(pinInput);
-    if (res.ok && res.staff) {
-      toast.success(
-        `สลับเป็น ${res.staff.full_name} (${ROLE_LABEL[res.staff.role]})`
-      );
-      setPinModalOpen(false);
-      setPinInput("");
-    } else {
-      toast.error("รหัส PIN ไม่ถูกต้อง");
-    }
-  }
+  const hasRouteAccess = currentItem.roles.includes(currentStaff.role);
 
   return (
     <div className="flex min-h-screen bg-[#F6F9FA] print:block print:min-h-0 print:bg-white">
@@ -676,17 +695,15 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => setPinModalOpen(true)}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[45px] border border-[#0F766E] bg-[#F6F9FA] px-3.5 text-xs font-semibold text-[#0F766E] hover:bg-[#ECF1F5]"
-              title="สลับผู้ใช้งานด้วยรหัส PIN"
+            <div
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[45px] border border-[#99F6E4] bg-[#F0FDFA] px-3 text-xs font-semibold text-[#0F766E]"
+              title={`ผู้ใช้งาน: ${currentStaff.full_name}`}
             >
-              <KeyRound className="h-3.5 w-3.5" />
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
               <span className="max-w-[110px] truncate">
                 {ROLE_LABEL[currentStaff.role]}
               </span>
-            </button>
+            </div>
 
             <span className="hidden text-xs font-medium text-[#535862] md:inline">
               {todayLabel}
@@ -750,63 +767,36 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
             </div>
           )}
           <div key={pathname} className="sf-tab-enter">
-            {children}
+            {hasRouteAccess ? (
+              children
+            ) : (
+              <div className="mx-auto mt-10 max-w-md rounded-2xl border border-[#E5E5E5] bg-white p-8 text-center shadow-sm">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-50 text-red-600">
+                  <ShieldAlert className="h-6 w-6" />
+                </div>
+                <h2 className="mt-4 text-base font-bold text-[#042130]">
+                  จำกัดสิทธิ์การเข้าถึงหน้านี้
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#535862]">
+                  บัญชีตำแหน่ง{" "}
+                  <strong className="text-[#042130]">
+                    {ROLE_LABEL[currentStaff.role]}
+                  </strong>{" "}
+                  ไม่มีสิทธิ์เปิดเมนู <strong>{currentItem.label}</strong>{" "}
+                  กรุณาติดต่อผู้บริหารคลินิกหากต้องการปรับสิทธิ์
+                </p>
+                <div className="mt-5">
+                  <Button type="button" size="sm" onClick={() => router.push("/")}>
+                    กลับหน้าภาพรวม
+                  </Button>
+                </div>
+              </div>
+            )}
           </div>
         </main>
       </div>
 
       <GlobalSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} />
-
-      {/* Staff PIN Switch Modal */}
-      {pinModalOpen && (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="สลับผู้ใช้งาน"
-        >
-          <div className="sf-card w-full max-w-sm rounded-2xl bg-white p-6">
-            <div className="flex items-center justify-between border-b border-[#E5E5E5] pb-3">
-              <h3 className="text-base font-bold text-[#042130]">สลับผู้ใช้งาน</h3>
-              <button
-                type="button"
-                onClick={() => setPinModalOpen(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <p className="mt-3 text-xs text-[#535862]">
-              ปัจจุบัน: <strong>{currentStaff.full_name}</strong> (
-              {ROLE_LABEL[currentStaff.role]})
-            </p>
-            <form onSubmit={handlePinSubmit} className="mt-4 space-y-3">
-              <Input
-                type="password"
-                inputMode="numeric"
-                maxLength={6}
-                autoFocus
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value)}
-                placeholder="กรอกรหัส PIN 4 หลัก"
-              />
-              <div className="flex justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPinModalOpen(false)}
-                >
-                  ยกเลิก
-                </Button>
-                <Button type="submit" size="sm">
-                  ยืนยัน
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

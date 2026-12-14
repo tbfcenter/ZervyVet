@@ -3,16 +3,27 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import QRCode from "qrcode";
 import {
   AlertTriangle,
   Calendar,
   CalendarCheck,
+  MapPin,
   PawPrint,
+  Phone,
+  Printer,
   ShieldCheck,
 } from "lucide-react";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
-import { formatThaiDate } from "@/lib/utils";
-import type { Appointment, Owner, Pet, VaccineRecord } from "@/types/database";
+import { GENDER_SYMBOL } from "@/lib/labels";
+import { formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
+import type {
+  Appointment,
+  ClinicSettings,
+  Owner,
+  Pet,
+  VaccineRecord,
+} from "@/types/database";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
@@ -20,15 +31,43 @@ interface PetDetail extends Pet {
   owners?: Pick<Owner, "full_name" | "phone"> | null;
 }
 
+const SPECIES_LABEL: Record<string, string> = {
+  dog: "สุนัข",
+  cat: "แมว",
+  exotic: "สัตว์พิเศษ",
+  other: "สัตว์เลี้ยง",
+};
+
 export default function PetParentPortalPage() {
   const params = useParams<{ hn: string }>();
   const hnCode = decodeURIComponent(params?.hn ?? "");
   const configured = isSupabaseConfigured();
+  const todayIso = getBangkokTodayIso();
 
+  const [clinic, setClinic] = useState<
+    Pick<ClinicSettings, "clinic_name" | "phone" | "address" | "logo_url">
+  >({
+    clinic_name: "Zervy Vet",
+    phone: null,
+    address: null,
+    logo_url: null,
+  });
   const [pet, setPet] = useState<PetDetail | null>(null);
   const [vaccines, setVaccines] = useState<VaccineRecord[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [loading, setLoading] = useState(configured);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !hnCode) return;
+    void QRCode.toDataURL(window.location.href, {
+      width: 140,
+      margin: 1,
+      color: { dark: "#042130", light: "#FFFFFF" },
+    })
+      .then(setQrDataUrl)
+      .catch(() => {});
+  }, [hnCode]);
 
   useEffect(() => {
     const supabase = getSupabaseClient();
@@ -39,6 +78,27 @@ export default function PetParentPortalPage() {
 
     void (async () => {
       setLoading(true);
+
+      const { data: setRow } = await supabase
+        .from("clinic_settings")
+        .select("clinic_name, phone, address, logo_url")
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (setRow) {
+        const s = setRow as Pick<
+          ClinicSettings,
+          "clinic_name" | "phone" | "address" | "logo_url"
+        >;
+        setClinic({
+          clinic_name: s.clinic_name || "Zervy Vet",
+          phone: s.phone ?? null,
+          address: s.address ?? null,
+          logo_url: s.logo_url ?? null,
+        });
+      }
+
       // Prefer RLS-safe RPC get_pet_passport if available on production Supabase
       const rpcRes =
         typeof supabase.rpc === "function"
@@ -85,7 +145,7 @@ export default function PetParentPortalPage() {
                 .from("appointments")
                 .select("*")
                 .eq("pet_id", found.id)
-                .gte("appointment_date", new Date().toISOString().slice(0, 10))
+                .gte("appointment_date", todayIso)
                 .neq("status", "cancelled")
                 .order("appointment_date", { ascending: true }),
         ]);
@@ -95,114 +155,196 @@ export default function PetParentPortalPage() {
       }
       setLoading(false);
     })();
-  }, [hnCode]);
+  }, [hnCode, todayIso]);
 
   return (
-    <div className="min-h-screen bg-[#F6F9FA] px-4 py-8">
-      <div className="mx-auto max-w-lg space-y-5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#042130] text-[#0D9488]">
-              <PawPrint className="h-5 w-5" />
+    <div className="min-h-screen bg-[#F6F9FA] pb-12 print:bg-white print:pb-0">
+      {/* Branded Deep Navy Clinic Header (consistent with /book) */}
+      <header className="bg-[#042130] text-white print:border-b print:border-black print:bg-white print:text-black">
+        <div className="mx-auto max-w-2xl px-4 py-6 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              {clinic.logo_url ? (
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-1.5">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={clinic.logo_url}
+                    alt={clinic.clinic_name}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-white/15 bg-[#042130]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/zervy-logo.jpg"
+                    alt="Zervy Vet"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              )}
+              <div>
+                <p className="text-base font-bold tracking-tight">
+                  {clinic.clinic_name}
+                </p>
+                {clinic.address ? (
+                  <p className="mt-0.5 flex items-center gap-1 text-xs text-[#CBD5E1] print:text-[#535862]">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-[#0D9488]" />
+                    <span>{clinic.address}</span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-[#5EEAD4] print:text-[#535862]">
+                    สมุดวัคซีนและประวัติสุขภาพสัตว์เลี้ยงดิจิทัล
+                  </p>
+                )}
+              </div>
             </div>
-            <div>
-              <h1 className="text-base font-bold text-[#042130]">
-                สมุดวัคซีนดิจิทัล
-              </h1>
-              <p className="text-xs text-[#666666]">ประวัติวัคซีนและนัดหมาย</p>
+
+            <div className="no-print flex flex-wrap items-center gap-2">
+              {clinic.phone && (
+                <a
+                  href={`tel:${clinic.phone.replace(/[^0-9+]/g, "")}`}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3.5 text-xs font-semibold text-white transition-colors hover:bg-white/20"
+                >
+                  <Phone className="h-3.5 w-3.5 text-[#5EEAD4]" />
+                  {clinic.phone}
+                </a>
+              )}
+              <Link
+                href="/book"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#0D9488] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#115E59]"
+              >
+                <CalendarCheck className="h-3.5 w-3.5" />
+                จองคิวออนไลน์
+              </Link>
             </div>
           </div>
-
-          <Link
-            href="/book"
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[45px] bg-[#0F766E] px-4 text-xs font-semibold text-white hover:bg-[#0D4466]"
-          >
-            <CalendarCheck className="h-3.5 w-3.5" />
-            จองคิวออนไลน์
-          </Link>
         </div>
+      </header>
 
+      <div className="mx-auto mt-6 max-w-2xl space-y-5 px-4 sm:px-6">
         {loading ? (
           <Card>
-            <CardBody className="py-10 text-center text-sm text-[#666666]">
-              กำลังโหลดข้อมูลสัตว์เลี้ยง...
+            <CardBody className="space-y-3 py-8">
+              <div className="sf-skeleton h-5 w-1/2 rounded" />
+              <div className="sf-skeleton h-4 w-2/3 rounded" />
+              <div className="sf-skeleton h-20 w-full rounded-xl" />
             </CardBody>
           </Card>
         ) : !pet ? (
           <Card>
-            <CardBody className="py-10 text-center text-sm text-[#666666]">
-              ไม่พบข้อมูลสมุดวัคซีนสำหรับรหัส {hnCode}
+            <CardBody className="py-12 text-center text-sm text-[#666666]">
+              ไม่พบข้อมูลสมุดวัคซีนสำหรับรหัส{" "}
+              <strong className="text-[#042130]">{hnCode}</strong>
             </CardBody>
           </Card>
         ) : (
           <>
+            {/* Pet Identity Passport Card */}
             <Card>
-              <CardBody className="flex items-center gap-4">
-                <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#ECF1F5] text-[#0F766E]">
-                  {pet.photo_url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={pet.photo_url}
-                      alt={pet.name}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <PawPrint className="h-7 w-7" />
-                  )}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <h2 className="text-lg font-bold text-[#042130]">
-                      {pet.name}
-                    </h2>
-                    <Badge tone="brand">{pet.hn_code}</Badge>
+              <CardBody className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex min-w-0 items-center gap-4">
+                  <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-[#E5E5E5] bg-[#F0FDFA] text-[#0F766E]">
+                    {pet.photo_url ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={pet.photo_url}
+                        alt={pet.name}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <PawPrint className="h-8 w-8" />
+                    )}
                   </div>
-                  <p className="text-xs text-[#535862]">
-                    {pet.breed || pet.species} · น้ำหนัก{" "}
-                    {pet.weight_kg != null ? `${pet.weight_kg} กก.` : "-"}
-                  </p>
-                  <p className="text-xs text-[#666666]">
-                    เจ้าของ: {pet.owners?.full_name ?? "-"}
-                  </p>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h1 className="text-xl font-bold text-[#042130]">
+                        {pet.name}
+                      </h1>
+                      <Badge tone="brand">{pet.hn_code}</Badge>
+                    </div>
+                    <p className="mt-1 text-xs font-medium text-[#535862]">
+                      {SPECIES_LABEL[pet.species] ?? pet.species}
+                      {pet.breed ? ` · ${pet.breed}` : ""}
+                      {" · "}
+                      {GENDER_SYMBOL[pet.gender ?? "unknown"]}
+                      {pet.is_neutered ? " (ทำหมันแล้ว)" : ""}
+                      {" · น้ำหนัก "}
+                      {pet.weight_kg != null ? `${pet.weight_kg} กก.` : "-"}
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#666666]">
+                      เจ้าของ: {pet.owners?.full_name ?? "-"}
+                    </p>
+
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="no-print mt-2.5 inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-[#0F766E] bg-white px-3 text-[11px] font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
+                    >
+                      <Printer className="h-3 w-3" />
+                      พิมพ์ / บันทึกสมุดวัคซีน
+                    </button>
+                  </div>
                 </div>
+
+                {qrDataUrl && (
+                  <div className="flex flex-col items-center rounded-xl border border-[#E5E5E5] bg-white p-2 text-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={qrDataUrl}
+                      alt={`QR ${pet.hn_code}`}
+                      className="h-20 w-20"
+                    />
+                    <span className="mt-1 text-[10px] font-semibold text-[#535862]">
+                      สแกนเปิดสมุดวัคซีน
+                    </span>
+                  </div>
+                )}
               </CardBody>
+
               {pet.status === "deceased" && (
                 <div className="border-t border-[#E5E5E5] bg-[#F6F9FA] px-5 py-2.5 text-xs font-medium text-[#535862]">
                   อยู่ในความทรงจำ · ระบบหยุดการแจ้งเตือนนัดหมายและวัคซีนอัตโนมัติแล้ว
                 </div>
               )}
               {pet.allergies && (
-                <div className="border-t border-red-100 bg-red-50 px-5 py-2.5 text-xs font-semibold text-red-700">
-                  <AlertTriangle className="mr-1 inline h-3.5 w-3.5" />
-                  แพ้ยา: {pet.allergies}
+                <div className="border-t border-red-100 bg-red-600 px-5 py-2 text-xs font-semibold text-white">
+                  <AlertTriangle className="mr-1.5 inline h-3.5 w-3.5" />
+                  ประวัติแพ้ยา: {pet.allergies}
                 </div>
               )}
             </Card>
 
+            {/* Upcoming Appointments */}
             <Card>
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <Calendar className="h-4 w-4 text-[#0D9488]" />
-                  <h3 className="text-sm font-bold text-[#042130]">
+                  <h2 className="text-sm font-bold text-[#042130]">
                     นัดหมายที่กำลังจะถึง ({appointments.length})
-                  </h3>
+                  </h2>
                 </div>
               </CardHeader>
               <CardBody>
                 {appointments.length === 0 ? (
                   <p className="py-3 text-center text-xs text-[#666666]">
-                    ไม่มีนัดหมายล่วงหน้า
+                    ไม่มีนัดหมายล่วงหน้าในขณะนี้
                   </p>
                 ) : (
                   <ul className="divide-y divide-[#E5E5E5] text-sm">
                     {appointments.map((a) => (
-                      <li key={a.id} className="flex items-center justify-between py-2.5">
+                      <li
+                        key={a.id}
+                        className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                      >
                         <span className="font-semibold text-[#042130]">
                           {a.reason || a.queue_type}
                         </span>
                         <Badge tone="brand">
                           {formatThaiDate(a.appointment_date)}{" "}
-                          {a.appointment_time?.slice(0, 5) || ""}
+                          {a.appointment_time?.slice(0, 5)
+                            ? `${a.appointment_time.slice(0, 5)} น.`
+                            : ""}
                         </Badge>
                       </li>
                     ))}
@@ -211,45 +353,74 @@ export default function PetParentPortalPage() {
               </CardBody>
             </Card>
 
+            {/* Vaccine & Deworming Records */}
             <Card>
               <CardHeader>
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-[#0D9488]" />
-                  <h3 className="text-sm font-bold text-[#042130]">
-                    ประวัติวัคซีนและป้องกันพยาธิ ({vaccines.length})
-                  </h3>
+                  <h2 className="text-sm font-bold text-[#042130]">
+                    ประวัติวัคซีนและป้องกันปรสิต ({vaccines.length})
+                  </h2>
                 </div>
               </CardHeader>
               <CardBody>
                 {vaccines.length === 0 ? (
-                  <p className="py-3 text-center text-xs text-[#666666]">
-                    ยังไม่มีบันทึกวัคซีน
+                  <p className="py-4 text-center text-xs text-[#666666]">
+                    ยังไม่มีบันทึกประวัติการฉีดวัคซีน
                   </p>
                 ) : (
                   <ul className="divide-y divide-[#E5E5E5] text-xs">
-                    {vaccines.map((v) => (
-                      <li key={v.id} className="space-y-1 py-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-[#042130]">
-                            {v.vaccine_name}
-                          </span>
-                          <span className="text-[#666666]">
-                            {formatThaiDate(v.administered_date)}
-                          </span>
-                        </div>
-                        {pet.status !== "deceased" && v.next_due_date && (
-                          <p className="text-[#0F766E]">
-                            นัดกระตุ้นถัดไป: {formatThaiDate(v.next_due_date)}
-                          </p>
-                        )}
-                      </li>
-                    ))}
+                    {vaccines.map((v) => {
+                      const isOverdue =
+                        pet.status !== "deceased" &&
+                        Boolean(v.next_due_date && v.next_due_date < todayIso);
+                      return (
+                        <li key={v.id} className="space-y-1 py-3 first:pt-0 last:pb-0">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-sm font-bold text-[#042130]">
+                              {v.vaccine_name}
+                            </span>
+                            <span className="font-medium text-[#535862]">
+                              ฉีดเมื่อ {formatThaiDate(v.administered_date)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            {v.lot_no ? (
+                              <span className="text-[11px] text-[#666666]">
+                                Lot: {v.lot_no}
+                                {v.vet_name ? ` · ผู้ฉีด: ${v.vet_name}` : ""}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-[#666666]">
+                                {v.vet_name ? `ผู้ฉีด: ${v.vet_name}` : ""}
+                              </span>
+                            )}
+                            {pet.status !== "deceased" && v.next_due_date && (
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                                  isOverdue
+                                    ? "bg-red-50 text-red-700"
+                                    : "bg-[#F0FDFA] text-[#0F766E]"
+                                }`}
+                              >
+                                {isOverdue ? "ครบกำหนดกระตุ้น: " : "นัดกระตุ้นถัดไป: "}
+                                {formatThaiDate(v.next_due_date)}
+                              </span>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </CardBody>
             </Card>
           </>
         )}
+
+        <p className="pt-2 text-center text-[11px] text-[#94A3B8]">
+          สมุดวัคซีนดิจิทัล · ระบบบริหารคลินิกรักษาสัตว์ Zervy Vet
+        </p>
       </div>
     </div>
   );

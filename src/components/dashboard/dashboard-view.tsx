@@ -15,6 +15,7 @@ import {
   UserPlus,
 } from "lucide-react";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { useClinic } from "@/contexts/clinic-context";
 import { VISIT_STATUS_TH } from "@/lib/labels";
 import { formatCurrencyTHB, getBangkokStartOfDayIso, getBangkokTodayIso } from "@/lib/utils";
 import type { Product, Visit } from "@/types/database";
@@ -27,6 +28,7 @@ interface DashboardSummary {
   opdTodayCount: number;
   ipdActiveCount: number;
   appointmentsTodayCount: number;
+  pendingPaymentCount: number;
   revenueToday: number;
   recentVisits: Array<
     Pick<
@@ -43,6 +45,7 @@ const EMPTY_SUMMARY: DashboardSummary = {
   opdTodayCount: 0,
   ipdActiveCount: 0,
   appointmentsTodayCount: 0,
+  pendingPaymentCount: 0,
   revenueToday: 0,
   recentVisits: [],
   lowStockProducts: [],
@@ -57,6 +60,7 @@ const QUICK_ACTIONS = [
 
 export function DashboardView() {
   const configured = isSupabaseConfigured();
+  const { activeBranchId, canSeeCostAndProfit, currentStaff } = useClinic();
   const [summary, setSummary] = useState<DashboardSummary>(EMPTY_SUMMARY);
   const [loading, setLoading] = useState<boolean>(configured);
   const [error, setError] = useState<string | null>(null);
@@ -75,27 +79,44 @@ export function DashboardView() {
       const todayIso = getBangkokTodayIso();
       const startOfDay = getBangkokStartOfDayIso();
 
-      const [visitsRes, ipdRes, apptRes, invRes, productsRes] = await Promise.all([
-        supabase
-          .from("visits")
-          .select("id, visit_no, visit_type, status, chief_complaint, created_at")
-          .gte("created_at", startOfDay)
-          .order("created_at", { ascending: false })
-          .limit(8),
-        supabase
-          .from("ipd_admissions")
-          .select("id", { count: "exact", head: true })
-          .eq("status", "admitted"),
-        supabase
-          .from("appointments")
-          .select("id", { count: "exact", head: true })
-          .eq("appointment_date", todayIso)
-          .neq("status", "cancelled"),
-        supabase
-          .from("invoices")
-          .select("paid_amount")
-          .gte("issued_at", startOfDay)
-          .eq("payment_status", "paid"),
+      let visitsQ = supabase
+        .from("visits")
+        .select("id, visit_no, visit_type, status, chief_complaint, created_at")
+        .gte("created_at", startOfDay)
+        .order("created_at", { ascending: false });
+      let ipdQ = supabase
+        .from("ipd_admissions")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "admitted");
+      let apptQ = supabase
+        .from("appointments")
+        .select("id", { count: "exact", head: true })
+        .eq("appointment_date", todayIso)
+        .neq("status", "cancelled");
+      let pendingBillQ = supabase
+        .from("visits")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "ready_for_payment");
+      let invQ = supabase
+        .from("invoices")
+        .select("paid_amount")
+        .gte("issued_at", startOfDay)
+        .eq("payment_status", "paid");
+
+      if (activeBranchId !== "all") {
+        visitsQ = visitsQ.eq("branch_id", activeBranchId);
+        ipdQ = ipdQ.eq("branch_id", activeBranchId);
+        apptQ = apptQ.eq("branch_id", activeBranchId);
+        pendingBillQ = pendingBillQ.eq("branch_id", activeBranchId);
+        invQ = invQ.eq("branch_id", activeBranchId);
+      }
+
+      const [visitsRes, ipdRes, apptRes, pendingRes, invRes, productsRes] = await Promise.all([
+        visitsQ,
+        ipdQ,
+        apptQ,
+        pendingBillQ,
+        invQ,
         supabase
           .from("products")
           .select("id, sku, name, stock_qty, reorder_point, base_unit")
@@ -108,6 +129,7 @@ export function DashboardView() {
         visitsRes.error ||
         ipdRes.error ||
         apptRes.error ||
+        pendingRes.error ||
         invRes.error ||
         productsRes.error;
 
@@ -124,12 +146,15 @@ export function DashboardView() {
         .filter((item) => Number(item.stock_qty) <= Number(item.reorder_point))
         .slice(0, 6);
 
+      const todayVisits = visitsRes.data ?? [];
+
       setSummary({
-        opdTodayCount: (visitsRes.data ?? []).length,
+        opdTodayCount: todayVisits.length,
         ipdActiveCount: ipdRes.count ?? 0,
         appointmentsTodayCount: apptRes.count ?? 0,
+        pendingPaymentCount: pendingRes.count ?? 0,
         revenueToday,
-        recentVisits: visitsRes.data ?? [],
+        recentVisits: todayVisits.slice(0, 8),
         lowStockProducts,
       });
     } catch (err) {
@@ -137,7 +162,7 @@ export function DashboardView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [activeBranchId]);
 
   useEffect(() => {
     void loadSummary();
@@ -164,9 +189,14 @@ export function DashboardView() {
         </Button>
       </div>
 
-      {/* 4 POS Quick Action Tiles */}
+      {/* Quick Action Tiles (filtered by staff role so non-authorized tiles aren't shown) */}
       <section aria-label="ทางลัดงานประจำวัน" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {QUICK_ACTIONS.map((act) => {
+        {QUICK_ACTIONS.filter((act) => {
+          if (act.href === "/opd") return currentStaff.role === "admin" || currentStaff.role === "vet";
+          if (act.href === "/billing") return currentStaff.role === "admin" || currentStaff.role === "reception";
+          if (act.href === "/records") return currentStaff.role !== "groomer";
+          return true;
+        }).map((act) => {
           const Icon = act.icon;
           return (
             <Link
@@ -226,17 +256,32 @@ export function DashboardView() {
           unit={configured ? "นัด" : undefined}
           icon={CalendarClock}
         />
-        <StatCard
-          label="รายรับวันนี้"
-          value={
-            loading
-              ? "..."
-              : configured
-                ? formatCurrencyTHB(summary.revenueToday)
-                : "-"
-          }
-          icon={Receipt}
-        />
+        {canSeeCostAndProfit ? (
+          <StatCard
+            label="รายรับวันนี้"
+            value={
+              loading
+                ? "..."
+                : configured
+                  ? formatCurrencyTHB(summary.revenueToday)
+                  : "-"
+            }
+            icon={Receipt}
+          />
+        ) : (
+          <StatCard
+            label="รอชำระเงิน"
+            value={
+              loading
+                ? "..."
+                : configured
+                  ? String(summary.pendingPaymentCount)
+                  : "-"
+            }
+            unit={configured ? "เคส" : undefined}
+            icon={Receipt}
+          />
+        )}
       </section>
 
       {/* Operational Panels */}

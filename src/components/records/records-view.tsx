@@ -23,7 +23,12 @@ import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { useClinic } from "@/contexts/clinic-context";
 import { GENDER_SYMBOL, MEMBER_TIER_TH } from "@/lib/labels";
-import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
+import {
+  formatCurrencyTHB,
+  formatThaiDate,
+  getBangkokStartOfDayIso,
+  getBangkokTodayIso,
+} from "@/lib/utils";
 import type { Owner, Pet } from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -54,13 +59,14 @@ function generateNextCode(prefix: string, existingCodes: string[]): string {
 export function RecordsView() {
   const router = useRouter();
   const configured = isSupabaseConfigured();
-  const { logAudit, refreshQueueCounts } = useClinic();
+  const { logAudit, refreshQueueCounts, activeBranchId, currentStaff } = useClinic();
   const [owners, setOwners] = useState<Owner[]>([]);
   const [pets, setPets] = useState<Pet[]>([]);
   const [loading, setLoading] = useState<boolean>(configured);
   const [error, setError] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(50);
   const [selectedOwnerId, setSelectedOwnerId] = useState<string | null>(null);
 
   const [ownerModalOpen, setOwnerModalOpen] = useState(false);
@@ -164,7 +170,9 @@ export function RecordsView() {
       if (ownersRes.error) throw new Error(ownersRes.error.message);
       if (petsRes.error) throw new Error(petsRes.error.message);
 
-      const loadedOwners = (ownersRes.data ?? []) as Owner[];
+      const loadedOwners = ((ownersRes.data ?? []) as Owner[]).filter(
+        (o) => o.member_code !== "MEM-WALKIN"
+      );
       const loadedPets = (petsRes.data ?? []) as Pet[];
 
       setOwners(loadedOwners);
@@ -212,6 +220,11 @@ export function RecordsView() {
       return ownerMatch || petMatch;
     });
   }, [owners, petsByOwner, query]);
+
+  const visibleOwners = useMemo(
+    () => filteredOwners.slice(0, visibleLimit),
+    [filteredOwners, visibleLimit]
+  );
 
   const selectedOwner =
     owners.find((o) => o.id === selectedOwnerId) ?? filteredOwners[0] ?? null;
@@ -402,9 +415,8 @@ export function RecordsView() {
 
     setSendingOpdPetId(pet.id);
     try {
-      const today = new Date();
-      const yyyymmdd = today.toISOString().slice(0, 10).replace(/-/g, "");
-      const startOfDay = `${today.toISOString().slice(0, 10)}T00:00:00.000Z`;
+      const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
+      const startOfDay = getBangkokStartOfDayIso();
 
       const { count, error: countErr } = await supabase
         .from("visits")
@@ -414,8 +426,11 @@ export function RecordsView() {
       if (countErr) throw new Error(countErr.message);
 
       const visitNo = `VN-${yyyymmdd}-${String((count ?? 0) + 1).padStart(3, "0")}`;
+      const targetBranchId =
+        activeBranchId === "all" ? (currentStaff.branch_id ?? null) : activeBranchId;
 
       const { error: insertErr } = await supabase.from("visits").insert({
+        branch_id: targetBranchId,
         visit_no: visitNo,
         pet_id: pet.id,
         owner_id: pet.owner_id,
@@ -447,7 +462,10 @@ export function RecordsView() {
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#666666]" />
           <Input
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setVisibleLimit(50);
+            }}
             placeholder="ค้นหาชื่อ, เบอร์โทร, MEM-, ชื่อสัตว์, HN-"
             className="pl-10"
             aria-label="ค้นหาเวชระเบียน"
@@ -504,39 +522,52 @@ export function RecordsView() {
                 ไม่พบข้อมูลเจ้าของ
               </p>
             ) : (
-              filteredOwners.map((owner) => {
-                const count = (petsByOwner.get(owner.id) ?? []).length;
-                const active = selectedOwner?.id === owner.id;
-                return (
-                  <button
-                    key={owner.id}
-                    type="button"
-                    onClick={() => setSelectedOwnerId(owner.id)}
-                    className={`flex min-h-[64px] w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors ${
-                      active
-                        ? "bg-[#ECF1F5] border-l-4 border-[#0D9488]"
-                        : "hover:bg-[#F6F9FA]"
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold text-[#042130]">
-                        {owner.full_name}
-                      </p>
-                      <p className="mt-0.5 text-xs text-[#535862]">
-                        {owner.member_code} · {owner.phone}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1">
-                      <Badge tone={owner.member_tier === "vip" ? "brand" : "neutral"}>
-                        {MEMBER_TIER_TH[owner.member_tier] ?? owner.member_tier}
-                      </Badge>
-                      <span className="text-[11px] text-[#666666]">
-                        {count} ตัว
-                      </span>
-                    </div>
-                  </button>
-                );
-              })
+              <>
+                {visibleOwners.map((owner) => {
+                  const count = (petsByOwner.get(owner.id) ?? []).length;
+                  const active = selectedOwner?.id === owner.id;
+                  return (
+                    <button
+                      key={owner.id}
+                      type="button"
+                      onClick={() => setSelectedOwnerId(owner.id)}
+                      className={`flex min-h-[64px] w-full items-center justify-between gap-3 px-5 py-3 text-left transition-colors ${
+                        active
+                          ? "bg-[#ECF1F5] border-l-4 border-[#0D9488]"
+                          : "hover:bg-[#F6F9FA]"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-[#042130]">
+                          {owner.full_name}
+                        </p>
+                        <p className="mt-0.5 text-xs text-[#535862]">
+                          {owner.member_code} · {owner.phone}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <Badge tone={owner.member_tier === "vip" ? "brand" : "neutral"}>
+                          {MEMBER_TIER_TH[owner.member_tier] ?? owner.member_tier}
+                        </Badge>
+                        <span className="text-[11px] text-[#666666]">
+                          {count} ตัว
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+                {filteredOwners.length > visibleLimit && (
+                  <div className="bg-[#F6F9FA] p-3 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setVisibleLimit((prev) => prev + 50)}
+                      className="inline-flex min-h-[34px] items-center justify-center rounded-full border border-[#0F766E] bg-white px-4 text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
+                    >
+                      แสดงเพิ่มอีก 50 รายชื่อ ({visibleOwners.length} / {filteredOwners.length})
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </Card>

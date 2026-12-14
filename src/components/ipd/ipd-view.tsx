@@ -40,7 +40,7 @@ const SHIFT_LABEL: Record<CareShift, string> = {
 
 export function IpdView() {
   const configured = isSupabaseConfigured();
-  const { currentStaff } = useClinic();
+  const { currentStaff, activeBranchId, refreshQueueCounts } = useClinic();
   const [admissions, setAdmissions] = useState<AdmissionWithRel[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [logs, setLogs] = useState<IpdCareLog[]>([]);
@@ -72,7 +72,7 @@ export function IpdView() {
     }
 
     setLoading(true);
-    const { data, error } = await supabase
+    let q = supabase
       .from("ipd_admissions")
       .select(
         `
@@ -85,6 +85,12 @@ export function IpdView() {
       .eq("status", "admitted")
       .order("admitted_at", { ascending: false });
 
+    if (activeBranchId !== "all") {
+      q = q.eq("branch_id", activeBranchId);
+    }
+
+    const { data, error } = await q;
+
     if (!error) {
       const list = (data ?? []) as AdmissionWithRel[];
       setAdmissions(list);
@@ -93,7 +99,7 @@ export function IpdView() {
       );
     }
     setLoading(false);
-  }, []);
+  }, [activeBranchId]);
 
   useEffect(() => {
     void loadAdmissions();
@@ -194,7 +200,7 @@ export function IpdView() {
 
       toast.success(`จำหน่ายออก ${adm.pets?.name ?? ""} (${nights} คืน) ส่งหน้าการเงินแล้ว`);
       setConfirmDischarge(null);
-      await loadAdmissions();
+      await Promise.all([loadAdmissions(), refreshQueueCounts()]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "จำหน่ายออกไม่สำเร็จ");
     }

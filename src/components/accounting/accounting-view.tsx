@@ -145,44 +145,72 @@ export function AccountingView() {
     const lastDay = new Date(y, m, 0).getDate();
     const startDate = `${monthStr}-01`;
     const endDate = `${monthStr}-${String(lastDay).padStart(2, "0")}`;
-    const startIso = `${startDate}T00:00:00.000Z`;
-    const endIso = `${endDate}T23:59:59.999Z`;
+    const startIso = `${startDate}T00:00:00+07:00`;
+    const endIso = `${endDate}T23:59:59+07:00`;
 
-    const [invRes, viRes, cnRes, ptRes, whtRes] = await Promise.all([
-      supabase
-        .from("invoices")
-        .select("*, owners:owner_id (full_name, phone, address)")
-        .gte("issued_at", startIso)
-        .lte("issued_at", endIso)
-        .order("issued_at", { ascending: true }),
-      supabase.from("visit_items").select("*"),
+    let invQ = supabase
+      .from("invoices")
+      .select("*, owners:owner_id (full_name, phone, address)")
+      .gte("issued_at", startIso)
+      .lte("issued_at", endIso)
+      .order("issued_at", { ascending: true });
+    let ptQ = supabase
+      .from("purchase_tax_records")
+      .select("*")
+      .gte("tax_date", startDate)
+      .lte("tax_date", endDate)
+      .order("tax_date", { ascending: false });
+    let whtQ = supabase
+      .from("wht_certificates")
+      .select("*")
+      .gte("payment_date", startDate)
+      .lte("payment_date", endDate)
+      .order("payment_date", { ascending: false });
+
+    if (activeBranchId !== "all") {
+      invQ = invQ.eq("branch_id", activeBranchId);
+      ptQ = ptQ.eq("branch_id", activeBranchId);
+      whtQ = whtQ.eq("branch_id", activeBranchId);
+    }
+
+    const [invRes, cnRes, ptRes, whtRes] = await Promise.all([
+      invQ,
       supabase
         .from("tax_credit_notes")
         .select("*")
         .gte("issued_at", startIso)
         .lte("issued_at", endIso)
         .order("issued_at", { ascending: false }),
-      supabase
-        .from("purchase_tax_records")
-        .select("*")
-        .gte("tax_date", startDate)
-        .lte("tax_date", endDate)
-        .order("tax_date", { ascending: false }),
-      supabase
-        .from("wht_certificates")
-        .select("*")
-        .gte("payment_date", startDate)
-        .lte("payment_date", endDate)
-        .order("payment_date", { ascending: false }),
+      ptQ,
+      whtQ,
     ]);
 
-    if (!invRes.error) setInvoices((invRes.data ?? []) as InvoiceWithOwner[]);
-    if (!viRes.error) setVisitItems((viRes.data ?? []) as VisitItem[]);
+    const monthInvoices = (!invRes.error ? (invRes.data ?? []) : []) as InvoiceWithOwner[];
+    setInvoices(monthInvoices);
+
+    // ดึงเฉพาะรายการสินค้าของบิลในเดือนที่เลือก ป้องกันติดเพดาน 1,000 แถวเมื่อข้อมูลสะสมหลายพันเคส
+    const monthVisitIds = Array.from(
+      new Set(
+        monthInvoices
+          .map((inv) => inv.visit_id)
+          .filter((vid): vid is string => Boolean(vid))
+      )
+    );
+    if (monthVisitIds.length > 0) {
+      const { data: viData, error: viErr } = await supabase
+        .from("visit_items")
+        .select("*")
+        .in("visit_id", monthVisitIds);
+      if (!viErr) setVisitItems((viData ?? []) as VisitItem[]);
+    } else {
+      setVisitItems([]);
+    }
+
     if (!cnRes.error) setCreditNotes((cnRes.data ?? []) as TaxCreditNote[]);
     if (!ptRes.error) setPurchaseTaxes((ptRes.data ?? []) as PurchaseTaxRecord[]);
     if (!whtRes.error) setWhtList((whtRes.data ?? []) as WhtCertificate[]);
     setLoading(false);
-  }, [monthStr]);
+  }, [monthStr, activeBranchId]);
 
   useEffect(() => {
     void loadTaxData();
