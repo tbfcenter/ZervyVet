@@ -656,7 +656,7 @@ export function SettingsView() {
                     <Input
                       value={bankAccountName}
                       onChange={(e) => setBankAccountName(e.target.value)}
-                      placeholder="เช่น บจก. บีเอ็มแอล เวทแคร์"
+                      placeholder="เช่น บจก. คลินิกรักษาสัตว์ (ชื่อบัญชีบริษัท)"
                     />
                   </div>
                   <div>
