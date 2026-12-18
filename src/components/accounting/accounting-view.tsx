@@ -62,9 +62,9 @@ export function AccountingView() {
   const configured = isSupabaseConfigured();
   const { settings, activeBranchId, logAudit } = useClinic();
 
-  const [tab, setTab] = useState<"invoices" | "output_vat" | "input_vat" | "wht">(
-    "invoices"
-  );
+  const [tab, setTab] = useState<
+    "invoices" | "output_vat" | "input_vat" | "wht" | "expenses"
+  >("invoices");
   const [monthStr, setMonthStr] = useState(() => new Date().toISOString().slice(0, 7));
   const [loading, setLoading] = useState<boolean>(configured);
 
@@ -77,6 +77,15 @@ export function AccountingView() {
   // Print target
   const [printDoc, setPrintDoc] = useState<PrintDoc | null>(null);
   const [taxIdOverrides, setTaxIdOverrides] = useState<Record<string, string>>({});
+  const [savedOwnerTaxIds, setSavedOwnerTaxIds] = useState<Record<string, string>>({});
+
+  // Non-VAT General Expense Form
+  const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [expCategory, setExpCategory] = useState("เงินเดือน / ค่าแรงพนักงาน");
+  const [expVendor, setExpVendor] = useState("");
+  const [expDesc, setExpDesc] = useState("");
+  const [expAmount, setExpAmount] = useState("");
+  const [savingExp, setSavingExp] = useState(false);
 
   // Credit Note Modal
   const [cnModalInv, setCnModalInv] = useState<InvoiceWithOwner | null>(null);
@@ -216,6 +225,53 @@ export function AccountingView() {
     void loadTaxData();
   }, [loadTaxData]);
 
+  // Load saved customer Tax IDs (13-digit) from localStorage
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem("zervy_vet_owner_tax_ids_v1");
+      if (raw) setSavedOwnerTaxIds(JSON.parse(raw) as Record<string, string>);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  function updateCustomerTaxId(inv: InvoiceWithOwner, value: string) {
+    setTaxIdOverrides((prev) => ({ ...prev, [inv.id]: value }));
+    if (inv.owner_id && typeof window !== "undefined") {
+      setSavedOwnerTaxIds((prev) => {
+        const next = { ...prev, [inv.owner_id]: value.trim() };
+        try {
+          window.localStorage.setItem(
+            "zervy_vet_owner_tax_ids_v1",
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    }
+  }
+
+  function getCustomerTaxId(inv: InvoiceWithOwner): string {
+    if (taxIdOverrides[inv.id] !== undefined) return taxIdOverrides[inv.id];
+    if (inv.owner_id && savedOwnerTaxIds[inv.owner_id]) {
+      return savedOwnerTaxIds[inv.owner_id];
+    }
+    return "";
+  }
+
+  // Separate VAT Purchase Taxes (for PP30) vs Non-VAT General Expenses
+  const vatPurchaseTaxes = useMemo(
+    () => purchaseTaxes.filter((p) => Number(p.vat_amount ?? 0) > 0),
+    [purchaseTaxes]
+  );
+  const nonVatExpenses = useMemo(
+    () => purchaseTaxes.filter((p) => Number(p.vat_amount ?? 0) === 0),
+    [purchaseTaxes]
+  );
+
   // Monthly PP30 Calculations
   const activeInvoices = useMemo(
     () => invoices.filter((i) => i.payment_status === "paid"),
@@ -231,21 +287,121 @@ export function AccountingView() {
   );
   const grossOutputBeforeVat = Number((grossOutputTotal - grossOutputVat).toFixed(2));
 
+  const totalCnBeforeVat = creditNotes.reduce(
+    (s, c) => s + Number(c.before_vat ?? 0),
+    0
+  );
   const totalCnVat = creditNotes.reduce((s, c) => s + Number(c.vat_amount ?? 0), 0);
+  const netOutputBeforeVat = Number(
+    Math.max(0, grossOutputBeforeVat - totalCnBeforeVat).toFixed(2)
+  );
   const netOutputVat = Number(Math.max(0, grossOutputVat - totalCnVat).toFixed(2));
 
-  const totalInputVat = purchaseTaxes.reduce(
+  const totalInputVat = vatPurchaseTaxes.reduce(
     (s, p) => s + Number(p.vat_amount ?? 0),
     0
   );
-  const totalInputBeforeVat = purchaseTaxes.reduce(
+  const totalInputBeforeVat = vatPurchaseTaxes.reduce(
     (s, p) => s + Number(p.before_vat ?? 0),
+    0
+  );
+  const totalNonVatExpenses = nonVatExpenses.reduce(
+    (s, p) => s + Number(p.total_amount ?? 0),
     0
   );
 
   // PP30 Net = Output VAT - Input VAT
   const pp30Net = Number((netOutputVat - totalInputVat).toFixed(2));
   const totalWhtAmount = whtList.reduce((s, w) => s + Number(w.wht_amount ?? 0), 0);
+
+  async function handleAddNonVatExpense(e: React.FormEvent) {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    const amount = Number(expAmount);
+    if (!supabase || !expVendor.trim() || !Number.isFinite(amount) || amount <= 0) {
+      return;
+    }
+
+    setSavingExp(true);
+    try {
+      const expNo = `EXP-${expDate.replace(/-/g, "")}-${String(
+        nonVatExpenses.length + 1
+      ).padStart(3, "0")}`;
+      const descText = expDesc.trim()
+        ? `[${expCategory}] ${expDesc.trim()}`
+        : `[${expCategory}]`;
+
+      const { error } = await supabase.from("purchase_tax_records").insert({
+        branch_id: activeBranchId === "all" ? null : activeBranchId,
+        tax_date: expDate,
+        tax_invoice_no: expNo,
+        vendor_name: expVendor.trim(),
+        vendor_tax_id: null,
+        description: descText,
+        before_vat: Number(amount.toFixed(2)),
+        vat_amount: 0,
+        total_amount: Number(amount.toFixed(2)),
+      });
+      if (error) throw new Error(error.message);
+
+      toast.success("บันทึกค่าใช้จ่ายทั่วไปเรียบร้อยแล้ว");
+      setExpVendor("");
+      setExpDesc("");
+      setExpAmount("");
+      await loadTaxData();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "บันทึกค่าใช้จ่ายไม่สำเร็จ");
+    } finally {
+      setSavingExp(false);
+    }
+  }
+
+  function handleExportRdPrep(formType: WhtFormType) {
+    const rows = whtList.filter((w) => w.form_type === formType);
+    if (rows.length === 0) {
+      toast.error(
+        `ไม่มีรายการ ${formType === "pnd3" ? "ภ.ง.ด.3" : "ภ.ง.ด.53"} ในเดือน ${monthStr}`
+      );
+      return;
+    }
+
+    // Pipe-delimited format compatible with Thai Revenue Department RD Prep import
+    const lines = rows.map((w, idx) => {
+      const [y, m, d] = (w.payment_date || "").slice(0, 10).split("-");
+      const thaiDate = y && m && d ? `${d}/${m}/${Number(y) + 543}` : "";
+      const cleanTaxId = (w.payee_tax_id || "").replace(/\D/g, "");
+      const cleanName = (w.payee_name || "").replace(/\|/g, " ").trim();
+      const cleanAddr = (w.payee_address || "-").replace(/\|/g, " ").trim();
+      const cleanIncome = (w.income_type || "ค่าบริการ").replace(/\|/g, " ").trim();
+      return [
+        idx + 1,
+        cleanTaxId,
+        cleanName,
+        cleanAddr,
+        thaiDate,
+        cleanIncome,
+        Number(w.wht_rate ?? 3).toFixed(2),
+        Number(w.gross_amount ?? 0).toFixed(2),
+        Number(w.wht_amount ?? 0).toFixed(2),
+        "1", // 1 = หัก ณ ที่จ่าย
+      ].join("|");
+    });
+
+    const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {
+      type: "text/plain;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `RDPrep_${formType.toUpperCase()}_${monthStr}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast.success(
+      `ดาวน์โหลดไฟล์ RD Prep (${formType === "pnd3" ? "ภ.ง.ด.3" : "ภ.ง.ด.53"}) แล้ว`
+    );
+  }
 
   function triggerPrint(doc: PrintDoc) {
     setPrintDoc(doc);
@@ -631,13 +787,14 @@ export function AccountingView() {
         </Card>
       </section>
 
-      {/* 4 Clean Tabs */}
+      {/* 5 Clean Tabs */}
       <div className="no-print inline-flex flex-wrap rounded-[45px] border border-[#E5E5E5] bg-white p-1">
         {(
           [
             ["invoices", `ใบกำกับภาษี & ใบลดหนี้ (${invoices.length})`],
-            ["output_vat", "รายงานภาษีขาย (ภ.พ.30)"],
-            ["input_vat", `รายงานภาษีซื้อ (${purchaseTaxes.length})`],
+            ["output_vat", "รายงานภาษีขาย & ภ.พ.30"],
+            ["input_vat", `รายงานภาษีซื้อ (${vatPurchaseTaxes.length})`],
+            ["expenses", `ค่าใช้จ่ายทั่วไป (${nonVatExpenses.length})`],
             ["wht", `หัก ณ ที่จ่าย 50 ทวิ (${whtList.length})`],
           ] as const
         ).map(([k, label]) => (
@@ -709,15 +866,10 @@ export function AccountingView() {
                                 {inv.owners?.full_name ?? "ลูกค้าทั่วไป"}
                               </p>
                               <input
-                                value={taxIdOverrides[inv.id] ?? ""}
-                                onChange={(e) =>
-                                  setTaxIdOverrides((prev) => ({
-                                    ...prev,
-                                    [inv.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder="เลขผู้เสียภาษีลูกค้า 13 หลัก (ถ้ามี)"
-                                className="mt-1 w-52 rounded border border-[#CCCCCC] px-2 py-1 text-[11px]"
+                                value={getCustomerTaxId(inv)}
+                                onChange={(e) => updateCustomerTaxId(inv, e.target.value)}
+                                placeholder="เลขผู้เสียภาษีลูกค้า 13 หลัก (จำให้อัตโนมัติ)"
+                                className="mt-1 w-56 rounded border border-[#CCCCCC] px-2 py-1 text-[11px]"
                               />
                             </td>
                             <td className="py-2.5 pr-3 text-right">
@@ -739,7 +891,7 @@ export function AccountingView() {
                                       kind: "tax_invoice",
                                       invoice: inv,
                                       copyLabel: "ต้นฉบับ",
-                                      customerTaxId: taxIdOverrides[inv.id] ?? "",
+                                      customerTaxId: getCustomerTaxId(inv),
                                       customerBranch: "สำนักงานใหญ่",
                                     })
                                   }
@@ -839,6 +991,64 @@ export function AccountingView() {
             </div>
           </CardHeader>
           <CardBody>
+            {/* PP30 e-Filing Box-by-Box Summary */}
+            <div className="mb-5 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-xs font-bold text-[#042130] sm:text-sm">
+                  สรุปตัวเลขยื่นแบบ ภ.พ.30 (พร้อมกรอก e-Filing กรมสรรพากร)
+                </h4>
+                <span className="text-[11px] font-semibold text-[#0F766E]">
+                  เดือนภาษี {monthStr}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                <div className="rounded-lg bg-white p-2.5">
+                  <p className="text-[#535862]">1. ยอดขายเดือนนี้ (หักใบลดหนี้)</p>
+                  <p className="mt-0.5 font-bold text-[#042130]">
+                    {formatCurrencyTHB(netOutputBeforeVat)}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-white p-2.5">
+                  <p className="text-[#535862]">4. ยอดขายที่ต้องเสียภาษี (ฐานภาษีขาย)</p>
+                  <p className="mt-0.5 font-bold text-[#042130]">
+                    {formatCurrencyTHB(netOutputBeforeVat)}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-white p-2.5">
+                  <p className="text-[#535862]">5. ภาษีขายเดือนนี้ (7%)</p>
+                  <p className="mt-0.5 font-bold text-[#0F766E]">
+                    {formatCurrencyTHB(netOutputVat)}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-white p-2.5">
+                  <p className="text-[#535862]">6. ยอดซื้อที่มีสิทธิ์หักภาษี (ฐานภาษีซื้อ)</p>
+                  <p className="mt-0.5 font-bold text-[#042130]">
+                    {formatCurrencyTHB(totalInputBeforeVat)}
+                  </p>
+                </div>
+                <div className="rounded-lg bg-white p-2.5">
+                  <p className="text-[#535862]">7. ภาษีซื้อเดือนนี้</p>
+                  <p className="mt-0.5 font-bold text-[#042130]">
+                    {formatCurrencyTHB(totalInputVat)}
+                  </p>
+                </div>
+                <div className="rounded-lg border border-[#042130]/15 bg-white p-2.5">
+                  <p className="text-[#535862]">
+                    {pp30Net >= 0
+                      ? "8. ภาษีที่ต้องชำระเพิ่มเดือนนี้"
+                      : "9. ภาษีที่ชำระเกิน (เครดิตยกไป)"}
+                  </p>
+                  <p
+                    className={`mt-0.5 font-bold ${
+                      pp30Net > 0 ? "text-red-700" : "text-[#0F766E]"
+                    }`}
+                  >
+                    {formatCurrencyTHB(Math.abs(pp30Net))}
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs sm:text-sm">
                 <thead>
@@ -995,9 +1205,9 @@ export function AccountingView() {
               </div>
             </CardHeader>
             <CardBody>
-              {purchaseTaxes.length === 0 ? (
+              {vatPurchaseTaxes.length === 0 ? (
                 <p className="py-6 text-center text-sm text-[#666666]">
-                  ยังไม่มีรายการภาษีซื้อในเดือนนี้
+                  ยังไม่มีรายการภาษีซื้อ (มี VAT 7%) ในเดือนนี้
                 </p>
               ) : (
                 <div className="overflow-x-auto">
@@ -1014,7 +1224,7 @@ export function AccountingView() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E5E5E5]">
-                      {purchaseTaxes.map((p) => (
+                      {vatPurchaseTaxes.map((p) => (
                         <tr key={p.id}>
                           <td className="py-2.5 pr-3">{formatThaiDate(p.tax_date)}</td>
                           <td className="py-2.5 pr-3 font-semibold">{p.tax_invoice_no}</td>
@@ -1061,6 +1271,151 @@ export function AccountingView() {
                                 <Trash2 className="h-3.5 w-3.5 text-red-600" />
                               </Button>
                             </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </CardBody>
+          </Card>
+        </div>
+      )}
+
+      {/* TAB 5: General Non-VAT Expenses */}
+      {tab === "expenses" && (
+        <div className="no-print space-y-5">
+          <Card>
+            <CardHeader>
+              <div>
+                <h3 className="text-sm font-bold text-[#042130]">
+                  บันทึกค่าใช้จ่ายทั่วไป (ไม่มี VAT · ไม่นำไปคำนวณ ภ.พ.30)
+                </h3>
+                <p className="text-xs text-[#535862]">
+                  เช่น เงินเดือนพนักงาน ค่าเช่าสถานที่ ค่าน้ำ-ค่าไฟ ค่าทำความสะอาด เพื่อส่งสำนักงานบัญชีปิดงบกำไรขาดทุน
+                </p>
+              </div>
+            </CardHeader>
+            <CardBody>
+              <form
+                onSubmit={handleAddNonVatExpense}
+                className="grid grid-cols-1 gap-3 sm:grid-cols-12"
+              >
+                <div className="sm:col-span-2">
+                  <Input
+                    required
+                    type="date"
+                    value={expDate}
+                    onChange={(e) => setExpDate(e.target.value)}
+                  />
+                </div>
+                <div className="sm:col-span-3">
+                  <select
+                    value={expCategory}
+                    onChange={(e) => setExpCategory(e.target.value)}
+                    className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-2.5 text-xs font-semibold"
+                  >
+                    <option value="เงินเดือน / ค่าแรงพนักงาน">เงินเดือน / ค่าแรงพนักงาน</option>
+                    <option value="ค่าเช่าสถานที่">ค่าเช่าสถานที่</option>
+                    <option value="ค่าน้ำ / ค่าไฟฟ้า / อินเทอร์เน็ต">ค่าน้ำ / ค่าไฟฟ้า / อินเทอร์เน็ต</option>
+                    <option value="ค่าวัสดุสิ้นเปลือง (ไม่มี VAT)">ค่าวัสดุสิ้นเปลือง (ไม่มี VAT)</option>
+                    <option value="ค่าการตลาด / โฆษณา">ค่าการตลาด / โฆษณา</option>
+                    <option value="ค่าใช้จ่ายเบ็ดเตล็ดอื่นๆ">ค่าใช้จ่ายเบ็ดเตล็ดอื่นๆ</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-3">
+                  <Input
+                    required
+                    value={expVendor}
+                    onChange={(e) => setExpVendor(e.target.value)}
+                    placeholder="ผู้รับเงิน / ร้านค้า *"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <Input
+                    required
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    value={expAmount}
+                    onChange={(e) => setExpAmount(e.target.value)}
+                    placeholder="จำนวนเงิน (บาท) *"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <Button type="submit" disabled={savingExp || !configured} className="w-full">
+                    <Plus className="h-4 w-4" />
+                    บันทึก
+                  </Button>
+                </div>
+                <div className="sm:col-span-12">
+                  <Input
+                    value={expDesc}
+                    onChange={(e) => setExpDesc(e.target.value)}
+                    placeholder="รายละเอียดเพิ่มเติม (ไม่บังคับ)"
+                  />
+                </div>
+              </form>
+            </CardBody>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <h3 className="text-sm font-bold text-[#042130]">
+                รายการค่าใช้จ่ายทั่วไปเดือน {monthStr} (รวม {formatCurrencyTHB(totalNonVatExpenses)})
+              </h3>
+            </CardHeader>
+            <CardBody>
+              {nonVatExpenses.length === 0 ? (
+                <p className="py-6 text-center text-sm text-[#666666]">
+                  ยังไม่มีรายการค่าใช้จ่ายทั่วไปในเดือนนี้
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs sm:text-sm">
+                    <thead>
+                      <tr className="border-b border-[#E5E5E5] text-xs text-[#666666]">
+                        <th className="pb-2 pr-3">วันที่</th>
+                        <th className="pb-2 pr-3">เลขที่อ้างอิง</th>
+                        <th className="pb-2 pr-3">ผู้รับเงิน / หมวดหมู่</th>
+                        <th className="pb-2 pr-3 text-right">จำนวนเงิน</th>
+                        <th className="pb-2 text-right">จัดการ</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E5E5E5]">
+                      {nonVatExpenses.map((p) => (
+                        <tr key={p.id}>
+                          <td className="py-2.5 pr-3 whitespace-nowrap">
+                            {formatThaiDate(p.tax_date)}
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-xs text-[#535862]">
+                            {p.tax_invoice_no}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <p className="font-semibold text-[#042130]">{p.vendor_name}</p>
+                            {p.description && (
+                              <p className="text-[11px] text-[#535862]">{p.description}</p>
+                            )}
+                          </td>
+                          <td className="py-2.5 pr-3 text-right font-bold text-[#042130]">
+                            {formatCurrencyTHB(Number(p.total_amount))}
+                          </td>
+                          <td className="py-2.5 text-right">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                setDeleteTarget({
+                                  kind: "purchase_tax",
+                                  id: p.id,
+                                  label: `ค่าใช้จ่าย ${p.vendor_name}`,
+                                })
+                              }
+                            >
+                              <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                            </Button>
                           </td>
                         </tr>
                       ))}
@@ -1174,6 +1529,26 @@ export function AccountingView() {
               <h3 className="text-sm font-bold text-[#042130]">
                 รายการหัก ณ ที่จ่ายประจำเดือน {monthStr}
               </h3>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleExportRdPrep("pnd3")}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export ภ.ง.ด.3 (RD Prep)
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => handleExportRdPrep("pnd53")}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export ภ.ง.ด.53 (RD Prep)
+                </Button>
+              </div>
             </CardHeader>
             <CardBody>
               {whtList.length === 0 ? (
