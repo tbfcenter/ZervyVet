@@ -155,7 +155,7 @@ export function SettingsView() {
             เฉพาะผู้บริหารคลินิก
           </h2>
           <p className="text-xs text-[#535862]">
-            สลับผู้ใช้งานด้วยรหัส PIN ผู้บริหารที่มุมขวาบนเพื่อเข้าตั้งค่าระบบ
+            กรุณาเข้าสู่ระบบด้วยบัญชีผู้บริหาร (Admin) เพื่อเข้าตั้งค่าระบบ
           </p>
         </CardBody>
       </Card>
@@ -354,8 +354,8 @@ export function SettingsView() {
   async function handleAddStaff(e: React.FormEvent) {
     e.preventDefault();
     const supabase = getSupabaseClient();
-    if (!supabase || !stName.trim() || stPin.trim().length < 4) {
-      toast.error("กรุณากรอกชื่อและรหัส PIN อย่างน้อย 4 หลัก");
+    if (!supabase || !stName.trim() || stPin.trim().length < 3) {
+      toast.error("กรุณากรอกชื่อและชื่อผู้ใช้งาน (Username) อย่างน้อย 3 ตัวอักษร");
       return;
     }
 
@@ -401,8 +401,8 @@ export function SettingsView() {
   async function handleUpdateStaff(e: React.FormEvent) {
     e.preventDefault();
     const supabase = getSupabaseClient();
-    if (!supabase || !editingStaff || !editStName.trim() || editStPin.trim().length < 4) {
-      toast.error("กรุณากรอกชื่อและรหัส PIN อย่างน้อย 4 หลัก");
+    if (!supabase || !editingStaff || !editStName.trim() || editStPin.trim().length < 3) {
+      toast.error("กรุณากรอกชื่อและชื่อผู้ใช้งาน (Username) อย่างน้อย 3 ตัวอักษร");
       return;
     }
 
@@ -799,7 +799,7 @@ export function SettingsView() {
             <div className="flex items-center gap-2">
               <Users className="h-4 w-4 text-[#0D9488]" />
               <h2 className="text-sm font-bold text-[#042130]">
-                บุคลากร สิทธิ์ PIN และรายการค่ามือ / คอมมิชชัน
+                บุคลากร ชื่อผู้ใช้งาน และรายการค่ามือ / คอมมิชชัน
               </h2>
             </div>
           </CardHeader>
@@ -845,10 +845,9 @@ export function SettingsView() {
               <div className="sm:col-span-2">
                 <Input
                   required
-                  maxLength={6}
                   value={stPin}
                   onChange={(e) => setStPin(e.target.value)}
-                  placeholder="PIN 4 หลัก *"
+                  placeholder="ชื่อผู้ใช้งาน เช่น vet1 *"
                 />
               </div>
               <div className="sm:col-span-1">
@@ -891,7 +890,7 @@ export function SettingsView() {
                       </div>
                       <p className="mt-0.5 text-xs text-[#535862]">
                         สาขา: {s.branch_id ? (branchNameById.get(s.branch_id) ?? "-") : "ทุกสาขา"} ·
-                        PIN: {s.pin_code} · ค่ามือพื้นฐาน: {s.commission_percent}%
+                        ชื่อผู้ใช้งาน: {s.pin_code} · ค่ามือพื้นฐาน: {s.commission_percent}%
                         {ruleCount > 0 ? ` · เฉพาะรายการ: ${ruleCount} ข้อ` : ""}
                       </p>
                     </div>
@@ -1117,12 +1116,12 @@ export function SettingsView() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">รหัส PIN *</label>
+                  <label className="mb-1 block text-xs font-semibold">ชื่อผู้ใช้งาน (Username) *</label>
                   <Input
                     required
-                    maxLength={6}
                     value={editStPin}
                     onChange={(e) => setEditStPin(e.target.value)}
+                    placeholder="เช่น vet1, counter1"
                   />
                 </div>
                 <div>

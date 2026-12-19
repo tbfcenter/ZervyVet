@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { useClinic } from "@/contexts/clinic-context";
 import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
-import type { Product, ProductBatch, ProductCategory } from "@/types/database";
+import type { Product, ProductBatch, ProductCategory, StockMovement } from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -59,6 +59,30 @@ export function InventoryView() {
   const [reorderPoint, setReorderPoint] = useState("10");
   const [usageInst, setUsageInst] = useState("");
   const [savingProd, setSavingProd] = useState(false);
+
+  // Product Detail & Stock Card modal
+  const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [detailMovements, setDetailMovements] = useState<StockMovement[]>([]);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+
+  async function openProductDetail(product: Product) {
+    setDetailProduct(product);
+    setDetailMovements([]);
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    setLoadingDetail(true);
+    try {
+      const { data } = await supabase
+        .from("stock_movements")
+        .select("*")
+        .eq("product_id", product.id)
+        .order("created_at", { ascending: false })
+        .limit(15);
+      setDetailMovements((data ?? []) as StockMovement[]);
+    } finally {
+      setLoadingDetail(false);
+    }
+  }
 
   // Receive Stock modal
   const [receiveTarget, setReceiveTarget] = useState<Product | null>(null);
@@ -390,8 +414,19 @@ export function InventoryView() {
                       return (
                         <tr key={p.id}>
                           <td className="py-3 pr-3">
-                            <p className="font-semibold text-[#042130]">{p.name}</p>
-                            <p className="text-xs text-[#666666]">{p.sku}</p>
+                            <button
+                              type="button"
+                              onClick={() => void openProductDetail(p)}
+                              className="group text-left"
+                            >
+                              <p className="font-semibold text-[#042130] group-hover:text-[#0F766E] group-hover:underline">
+                                {p.name}
+                              </p>
+                              <p className="text-xs text-[#666666]">
+                                {p.sku}
+                                {p.barcode ? ` · บาร์โค้ด ${p.barcode}` : ""}
+                              </p>
+                            </button>
                           </td>
                           <td className="py-3 pr-3">
                             <Badge tone="neutral">
@@ -442,6 +477,176 @@ export function InventoryView() {
             )}
           </CardBody>
         </Card>
+      )}
+
+      {/* Modal: Product Detail & Stock Card */}
+      {detailProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDetailProduct(null)}
+        >
+          <div
+            className="sf-card flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#E5E5E5] px-6 py-4">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-base font-bold text-[#042130]">
+                    {detailProduct.name}
+                  </h3>
+                  <Badge tone="neutral">
+                    {CATEGORY_LABEL[detailProduct.category] ?? detailProduct.category}
+                  </Badge>
+                </div>
+                <p className="mt-0.5 text-xs text-[#535862]">
+                  รหัส: {detailProduct.sku}
+                  {detailProduct.barcode ? ` · บาร์โค้ด: ${detailProduct.barcode}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailProduct(null)}
+                aria-label="ปิดหน้าต่าง"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-5 overflow-y-auto p-6 text-xs sm:text-sm">
+              {/* Summary Grid */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="rounded-xl border border-[#E5E5E5] bg-[#F8FAFC] p-3">
+                  <p className="text-[11px] text-[#535862]">ราคาขาย</p>
+                  <p className="mt-0.5 font-bold text-[#042130]">
+                    {formatCurrencyTHB(Number(detailProduct.sell_price))}
+                  </p>
+                </div>
+                {canSeeCostAndProfit && (
+                  <div className="rounded-xl border border-[#E5E5E5] bg-[#F8FAFC] p-3">
+                    <p className="text-[11px] text-[#535862]">ราคาทุน</p>
+                    <p className="mt-0.5 font-bold text-[#042130]">
+                      {formatCurrencyTHB(Number(detailProduct.cost_price))}
+                    </p>
+                  </div>
+                )}
+                <div className="rounded-xl border border-[#E5E5E5] bg-[#F8FAFC] p-3">
+                  <p className="text-[11px] text-[#535862]">คงเหลือ / จุดสั่งซื้อ</p>
+                  <p className="mt-0.5 font-bold text-[#0F766E]">
+                    {detailProduct.is_track_stock
+                      ? `${detailProduct.stock_qty} ${detailProduct.base_unit} (ขั้นต่ำ ${detailProduct.reorder_point})`
+                      : "บริการ (ไม่ตัดสต็อก)"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-[#E5E5E5] bg-[#F8FAFC] p-3">
+                  <p className="text-[11px] text-[#535862]">หน่วยบรรจุ</p>
+                  <p className="mt-0.5 font-semibold text-[#042130]">
+                    {detailProduct.pack_unit
+                      ? `1 ${detailProduct.pack_unit} = ${detailProduct.conversion_rate} ${detailProduct.base_unit}`
+                      : detailProduct.base_unit}
+                  </p>
+                </div>
+              </div>
+
+              {detailProduct.default_usage_instruction && (
+                <div className="rounded-xl border border-[#99F6E4] bg-[#F0FDFA] px-4 py-2.5 text-xs text-[#042130]">
+                  <span className="font-semibold">วิธีใช้เริ่มต้นบนฉลากยา: </span>
+                  {detailProduct.default_usage_instruction}
+                </div>
+              )}
+
+              {/* Batches (FEFO) */}
+              {detailProduct.is_track_stock && (
+                <div>
+                  <h4 className="mb-2 text-xs font-bold text-[#042130]">
+                    รายการล็อตและวันหมดอายุ (เรียงตัดล็อตใกล้หมดอายุก่อน)
+                  </h4>
+                  {batches.filter((b) => b.product_id === detailProduct.id).length === 0 ? (
+                    <p className="rounded-xl border border-[#E5E5E5] py-4 text-center text-xs text-[#666666]">
+                      ยังไม่มีข้อมูลล็อตคงเหลือ
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto rounded-xl border border-[#E5E5E5]">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-[#E5E5E5] bg-[#F8FAFC] text-[#535862]">
+                            <th className="px-3 py-2">เลขล็อต (Lot No.)</th>
+                            <th className="px-3 py-2">วันหมดอายุ</th>
+                            <th className="px-3 py-2 text-right">คงเหลือ</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E5E5E5]">
+                          {batches
+                            .filter((b) => b.product_id === detailProduct.id)
+                            .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date))
+                            .map((b) => (
+                              <tr key={b.id}>
+                                <td className="px-3 py-2 font-semibold text-[#042130]">
+                                  {b.lot_no}
+                                </td>
+                                <td className="px-3 py-2 text-[#535862]">
+                                  {formatThaiDate(b.expiry_date)}
+                                </td>
+                                <td className="px-3 py-2 text-right font-bold text-[#0F766E]">
+                                  {b.qty_remaining} {detailProduct.base_unit}
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Stock Card Movements */}
+              <div>
+                <h4 className="mb-2 text-xs font-bold text-[#042130]">
+                  ประวัติความเคลื่อนไหวสต็อกล่าสุด (Stock Card)
+                </h4>
+                {loadingDetail ? (
+                  <p className="py-4 text-center text-xs text-[#666666]">กำลังโหลด...</p>
+                ) : detailMovements.length === 0 ? (
+                  <p className="rounded-xl border border-[#E5E5E5] py-4 text-center text-xs text-[#666666]">
+                    ยังไม่มีประวัติการเคลื่อนไหวสต็อก
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#E5E5E5] rounded-xl border border-[#E5E5E5] text-xs">
+                    {detailMovements.map((m) => {
+                      const isPlus = Number(m.qty_change) > 0;
+                      return (
+                        <div
+                          key={m.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[#042130]">
+                              {m.note || m.movement_type}
+                            </p>
+                            <p className="text-[11px] text-[#666666]">
+                              {formatThaiDate(m.created_at)}
+                            </p>
+                          </div>
+                          <span
+                            className={`font-bold tabular-nums ${
+                              isPlus ? "text-[#0F766E]" : "text-red-700"
+                            }`}
+                          >
+                            {isPlus ? `+${m.qty_change}` : m.qty_change}{" "}
+                            {detailProduct.base_unit}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Modal: Add Product */}
