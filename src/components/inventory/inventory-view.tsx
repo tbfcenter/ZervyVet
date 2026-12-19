@@ -62,26 +62,40 @@ export function InventoryView() {
 
   // Product Detail & Stock Card modal
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
+  const [detailBatches, setDetailBatches] = useState<ProductBatch[]>([]);
   const [detailMovements, setDetailMovements] = useState<StockMovement[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
   async function openProductDetail(product: Product) {
     setDetailProduct(product);
+    setDetailBatches([]);
     setDetailMovements([]);
     const supabase = getSupabaseClient();
     if (!supabase) return;
     setLoadingDetail(true);
     try {
-      const { data, error } = await supabase
-        .from("stock_movements")
-        .select("*")
-        .eq("product_id", product.id)
-        .order("created_at", { ascending: false })
-        .limit(15);
-      if (!error && Array.isArray(data)) {
-        setDetailMovements(data as StockMovement[]);
+      const [batRes, movRes] = await Promise.all([
+        supabase
+          .from("product_batches")
+          .select("*")
+          .eq("product_id", product.id)
+          .gt("qty_remaining", 0)
+          .order("expiry_date", { ascending: true }),
+        supabase
+          .from("stock_movements")
+          .select("*")
+          .eq("product_id", product.id)
+          .order("created_at", { ascending: false })
+          .limit(15),
+      ]);
+      if (!batRes.error && Array.isArray(batRes.data)) {
+        setDetailBatches(batRes.data as ProductBatch[]);
+      }
+      if (!movRes.error && Array.isArray(movRes.data)) {
+        setDetailMovements(movRes.data as StockMovement[]);
       }
     } catch {
+      setDetailBatches([]);
       setDetailMovements([]);
     } finally {
       setLoadingDetail(false);
@@ -568,7 +582,9 @@ export function InventoryView() {
                   <h4 className="mb-2 text-xs font-bold text-[#042130]">
                     รายการล็อตและวันหมดอายุ (เรียงตัดล็อตใกล้หมดอายุก่อน)
                   </h4>
-                  {batches.filter((b) => b.product_id === detailProduct.id).length === 0 ? (
+                  {loadingDetail ? (
+                    <p className="py-4 text-center text-xs text-[#666666]">กำลังโหลด...</p>
+                  ) : detailBatches.length === 0 ? (
                     <p className="rounded-xl border border-[#E5E5E5] py-4 text-center text-xs text-[#666666]">
                       ยังไม่มีข้อมูลล็อตคงเหลือ
                     </p>
@@ -583,24 +599,19 @@ export function InventoryView() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-[#E5E5E5]">
-                          {batches
-                            .filter((b) => b.product_id === detailProduct.id)
-                            .sort((a, b) =>
-                              (a.expiry_date ?? "").localeCompare(b.expiry_date ?? "")
-                            )
-                            .map((b) => (
-                              <tr key={b.id}>
-                                <td className="px-3 py-2 font-semibold text-[#042130]">
-                                  {b.lot_no || "-"}
-                                </td>
-                                <td className="px-3 py-2 text-[#535862]">
-                                  {b.expiry_date ? formatThaiDate(b.expiry_date) : "-"}
-                                </td>
-                                <td className="px-3 py-2 text-right font-bold text-[#0F766E]">
-                                  {b.qty_remaining ?? 0} {detailProduct.base_unit}
-                                </td>
-                              </tr>
-                            ))}
+                          {detailBatches.map((b) => (
+                            <tr key={b.id}>
+                              <td className="px-3 py-2 font-semibold text-[#042130]">
+                                {b.lot_no || "-"}
+                              </td>
+                              <td className="px-3 py-2 text-[#535862]">
+                                {b.expiry_date ? formatThaiDate(b.expiry_date) : "-"}
+                              </td>
+                              <td className="px-3 py-2 text-right font-bold text-[#0F766E]">
+                                {b.qty_remaining ?? 0} {detailProduct.base_unit}
+                              </td>
+                            </tr>
+                          ))}
                         </tbody>
                       </table>
                     </div>
