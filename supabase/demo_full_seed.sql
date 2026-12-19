@@ -406,4 +406,37 @@ begin
     insert into public.audit_logs (branch_id, action, entity_type, performed_by, role, details)
     values (v_br_hq, 'demo_seed', 'system', 'น.สพ.ธนกร (ผู้บริหาร)', 'admin', 'สร้างชุดข้อมูล Demo ครบทุกหมวดหมู่สำหรับทดสอบระบบ');
   end if;
+
+  -- 23. อัปเดตวันที่ของข้อมูล Demo เดิมให้เป็น "วันนี้" เสมอ (เพื่อให้แสดงครบในหน้าคิววันนี้และ Dashboard)
+  update public.visits
+  set created_at = now(), updated_at = now()
+  where visit_no in ('VN-DEMO-001', 'VN-DEMO-002', 'VN-DEMO-003', 'VN-DEMO-004', 'VN-DEMO-005');
+
+  update public.invoices
+  set issued_at = now(), created_at = now()
+  where invoice_no = 'INV-DEMO-001';
+
+  update public.invoices
+  set issued_at = now() - interval '1 day', created_at = now() - interval '1 day'
+  where invoice_no in ('INV-DEMO-002', 'INV-DEMO-003');
+
+  update public.appointments
+  set appointment_date = current_date
+  where reason in ('ติดตามอาการไข้และตรวจร่างกายซ้ำ', 'อาบน้ำ-ตัดขนแพ็กเกจสปา');
+
+  update public.online_bookings
+  set preferred_date = current_date + 1, status = 'pending'
+  where owner_name in ('คุณภัทราพร จันทร์เพ็ญ', 'คุณวรพล สุขสันต์');
+
+  update public.grooming_orders
+  set created_at = now()
+  where queue_no in ('G-DEMO-01', 'G-DEMO-02', 'G-DEMO-03');
+
+  update public.daily_expenses
+  set expense_date = current_date
+  where description in ('ซื้อสำลี แอลกอฮอล์ และผ้าก๊อซเพิ่ม', 'ค่าน้ำดื่มและของใช้เคาน์เตอร์');
+
+  update public.purchase_tax_records
+  set tax_date = current_date
+  where tax_invoice_no in ('SIV-DEMO-001', 'EXP-DEMO-001');
 end $$;
