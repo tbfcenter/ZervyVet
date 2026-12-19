@@ -55,8 +55,51 @@ export default function PetParentPortalPage() {
   const [pet, setPet] = useState<PetDetail | null>(null);
   const [vaccines, setVaccines] = useState<VaccineRecord[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [stickersByVisitId, setStickersByVisitId] = useState<
+    Record<string, Array<{ id: string; file_url: string; caption: string | null }>>
+  >({});
+  const [previewPhoto, setPreviewPhoto] = useState<{
+    url: string;
+    caption: string;
+  } | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [loading, setLoading] = useState(configured);
+
+  useEffect(() => {
+    const supabase = getSupabaseClient();
+    const visitIds = Array.from(
+      new Set(vaccines.map((v) => v.visit_id).filter((id): id is string => Boolean(id)))
+    );
+    if (!supabase || visitIds.length === 0) return;
+
+    void (async () => {
+      const { data } = await supabase
+        .from("visit_attachments")
+        .select("id, visit_id, file_url, caption")
+        .in("visit_id", visitIds)
+        .ilike("caption", "สติ๊กเกอร์วัคซีน%");
+
+      if (!data) return;
+      const grouped: Record<
+        string,
+        Array<{ id: string; file_url: string; caption: string | null }>
+      > = {};
+      for (const row of data as Array<{
+        id: string;
+        visit_id: string;
+        file_url: string;
+        caption: string | null;
+      }>) {
+        if (!grouped[row.visit_id]) grouped[row.visit_id] = [];
+        grouped[row.visit_id].push({
+          id: row.id,
+          file_url: row.file_url,
+          caption: row.caption,
+        });
+      }
+      setStickersByVisitId(grouped);
+    })();
+  }, [vaccines]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !hnCode) return;
@@ -408,14 +451,83 @@ export default function PetParentPortalPage() {
                               </span>
                             )}
                           </div>
+
+                          {v.visit_id &&
+                            stickersByVisitId[v.visit_id] &&
+                            stickersByVisitId[v.visit_id].length > 0 && (
+                              <div className="mt-2 flex flex-wrap gap-2 pt-1">
+                                {stickersByVisitId[v.visit_id].map((st) => (
+                                  <button
+                                    key={st.id}
+                                    type="button"
+                                    onClick={() =>
+                                      setPreviewPhoto({
+                                        url: st.file_url,
+                                        caption:
+                                          st.caption || `สติ๊กเกอร์วัคซีน · ${v.vaccine_name}`,
+                                      })
+                                    }
+                                    className="group flex items-center gap-2 rounded-lg border border-[#E5E5E5] bg-[#F8FAFC] p-1.5 text-left transition-colors hover:border-[#0D9488]"
+                                  >
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={st.file_url}
+                                      alt={st.caption || "รูปสติ๊กเกอร์วัคซีน"}
+                                      className="h-11 w-14 rounded object-cover"
+                                    />
+                                    <span className="pr-1.5 text-[11px] font-semibold text-[#0F766E] group-hover:underline">
+                                      ดูรูปสติ๊กเกอร์ &amp; ลายเซ็นหมอ
+                                    </span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
                         </li>
                       );
                     })}
                   </ul>
                 )}
+
+                <p className="mt-4 rounded-lg border border-[#E5E5E5] bg-[#F8FAFC] px-3 py-2 text-[11px] leading-relaxed text-[#535862]">
+                  หมายเหตุ: เอกสารดิจิทัลนี้ใช้สำหรับอ้างอิงประวัติวัคซีนและส่งต่อข้อมูลระหว่างคลินิก
+                  สำหรับการเดินทางต่างประเทศหรือด่านกักกันสัตว์ กรุณาแสดงสมุดวัคซีนฉบับจริงที่มีสติ๊กเกอร์และลายเซ็นสัตวแพทย์ควบคู่กัน
+                </p>
               </CardBody>
             </Card>
           </>
+        )}
+
+        {previewPhoto && (
+          <div
+            className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/75 p-4"
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setPreviewPhoto(null)}
+          >
+            <div
+              className="max-w-lg overflow-hidden rounded-2xl bg-white p-4 shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewPhoto.url}
+                alt={previewPhoto.caption}
+                className="max-h-[70vh] w-full rounded-xl object-contain"
+              />
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#042130]">
+                  {previewPhoto.caption}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPhoto(null)}
+                  className="rounded-lg bg-[#042130] px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  ปิด
+                </button>
+              </div>
+            </div>
+          </div>
         )}
 
         <p className="pt-2 text-center text-[11px] text-[#94A3B8]">

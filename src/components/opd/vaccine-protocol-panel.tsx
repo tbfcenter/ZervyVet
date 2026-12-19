@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { CalendarPlus, Printer, ShieldCheck } from "lucide-react";
+import { CalendarPlus, Camera, Printer, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient } from "@/lib/supabase";
 import { useClinic } from "@/contexts/clinic-context";
@@ -37,6 +37,35 @@ function addDaysIso(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+const VET_LICENSE_KEY = "zervy_vet_license_by_vet_v1";
+
+async function compressStickerImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("อ่านไฟล์รูปภาพไม่สำเร็จ"));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("ไฟล์รูปภาพไม่ถูกต้อง"));
+      img.onload = () => {
+        const maxSide = 760;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL("image/jpeg", 0.72));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function VaccineProtocolPanel({
   visitId,
   petId,
@@ -48,10 +77,38 @@ export function VaccineProtocolPanel({
   const [vaccineName, setVaccineName] = useState(PROTOCOL_PRESETS[0].label);
   const [protocolType, setProtocolType] = useState<VaccineProtocolType>("vaccine");
   const [doseNumber, setDoseNumber] = useState("เข็มที่ 1");
+  const [lotNo, setLotNo] = useState("");
+  const [vetLicense, setVetLicense] = useState("");
+  const [stickerPhoto, setStickerPhoto] = useState<string | null>(null);
   const [nextDueDate, setNextDueDate] = useState(addDaysIso(28));
   const [autoCreateAppt, setAutoCreateAppt] = useState(true);
   const [saving, setSaving] = useState(false);
   const [printCert, setPrintCert] = useState(false);
+
+  // Auto-load remembered vet license number (ว.XXXX) for the current doctor
+  useEffect(() => {
+    if (typeof window === "undefined" || !vetName.trim()) return;
+    try {
+      const raw = window.localStorage.getItem(VET_LICENSE_KEY);
+      if (!raw) return;
+      const map = JSON.parse(raw) as Record<string, string>;
+      if (map[vetName.trim()]) setVetLicense(map[vetName.trim()]);
+    } catch {
+      // ignore
+    }
+  }, [vetName]);
+
+  async function handleStickerUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressStickerImage(file);
+      setStickerPhoto(dataUrl);
+      toast.success("แนบรูปสติ๊กเกอร์/ลายเซ็นเรียบร้อย");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "อัปโหลดรูปไม่สำเร็จ");
+    }
+  }
 
   const loadRecords = useCallback(async () => {
     const supabase = getSupabaseClient();
@@ -85,18 +142,49 @@ export function VaccineProtocolPanel({
 
     setSaving(true);
     try {
+      const cleanVet = vetName.trim();
+      const cleanLic = vetLicense.trim().replace(/^ว\.?\s*/i, "");
+      const formattedVet = cleanVet
+        ? cleanLic && !cleanVet.includes("ว.")
+          ? `${cleanVet} (ว.${cleanLic})`
+          : cleanVet
+        : cleanLic
+        ? `สัตวแพทย์ (ว.${cleanLic})`
+        : null;
+
+      if (typeof window !== "undefined" && cleanVet && cleanLic) {
+        try {
+          const raw = window.localStorage.getItem(VET_LICENSE_KEY);
+          const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+          map[cleanVet] = `ว.${cleanLic}`;
+          window.localStorage.setItem(VET_LICENSE_KEY, JSON.stringify(map));
+        } catch {
+          // ignore
+        }
+      }
+
       const { error } = await supabase.from("vaccine_records").insert({
         pet_id: petId,
         visit_id: visitId,
         vaccine_name: vaccineName.trim(),
         protocol_type: protocolType,
         dose_number: doseNumber.trim() || null,
+        lot_no: lotNo.trim() || null,
         administered_date: new Date().toISOString().slice(0, 10),
         next_due_date: nextDueDate || null,
-        vet_name: vetName.trim() || null,
+        vet_name: formattedVet,
       });
 
       if (error) throw new Error(error.message);
+
+      if (stickerPhoto) {
+        await supabase.from("visit_attachments").insert({
+          visit_id: visitId,
+          file_url: stickerPhoto,
+          file_type: "other",
+          caption: `สติ๊กเกอร์วัคซีน: ${vaccineName.trim()}${lotNo.trim() ? ` (Lot ${lotNo.trim()})` : ""}`,
+        });
+      }
 
       if (autoCreateAppt && nextDueDate) {
         await supabase.from("appointments").insert({
@@ -115,6 +203,8 @@ export function VaccineProtocolPanel({
           ? `บันทึกวัคซีนและสร้างนัดครั้งถัดไป (${formatThaiDate(nextDueDate)}) แล้ว`
           : "บันทึกประวัติวัคซีนแล้ว"
       );
+      setLotNo("");
+      setStickerPhoto(null);
       await loadRecords();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "บันทึกวัคซีนไม่สำเร็จ");
@@ -190,6 +280,74 @@ export function VaccineProtocolPanel({
               />
             </div>
           </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <div className="sm:col-span-4">
+              <label className="mb-1 block text-xs font-semibold">
+                เลขล็อตวัคซีน (Lot No.)
+              </label>
+              <Input
+                value={lotNo}
+                onChange={(e) => setLotNo(e.target.value)}
+                placeholder="เช่น B24091A"
+              />
+            </div>
+            <div className="sm:col-span-4">
+              <label className="mb-1 block text-xs font-semibold">
+                เลขใบอนุญาตสัตวแพทย์ (ว.)
+              </label>
+              <Input
+                value={vetLicense}
+                onChange={(e) => setVetLicense(e.target.value)}
+                placeholder="เช่น ว.12345 (จำให้อัตโนมัติ)"
+              />
+            </div>
+            <div className="sm:col-span-4">
+              <label className="mb-1 block text-xs font-semibold">
+                รูปสติ๊กเกอร์ + ลายเซ็นหมอ
+              </label>
+              <label className="flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-dashed border-[#0D9488] bg-white px-3 text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA]">
+                <Camera className="h-4 w-4 shrink-0" />
+                <span className="truncate">
+                  {stickerPhoto ? "เปลี่ยนรูปสติ๊กเกอร์" : "ถ่ายรูป / แนบรูป"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleStickerUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+          </div>
+
+          {stickerPhoto && (
+            <div className="flex items-center gap-3 rounded-lg border border-[#99F6E4] bg-white p-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={stickerPhoto}
+                alt="ตัวอย่างรูปสติ๊กเกอร์วัคซีน"
+                className="h-14 w-20 rounded object-cover"
+              />
+              <div className="min-w-0 flex-1 text-xs">
+                <p className="font-semibold text-[#042130]">
+                  แนบรูปสติ๊กเกอร์วัคซีนพร้อมแสดงบนสมุดวัคซีนดิจิทัลแล้ว
+                </p>
+                <p className="text-[11px] text-[#535862]">
+                  ลูกค้าและคลินิกปลายทางสามารถกดดูรูปยืนยันได้ทันที
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStickerPhoto(null)}
+                aria-label="ลบรูปสติ๊กเกอร์"
+                className="flex h-8 w-8 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-xs text-[#101314]">
