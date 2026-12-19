@@ -17,8 +17,10 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { createClient } from "@supabase/supabase-js";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { usernameToAuthEmail } from "@/lib/auth-username";
 import { ROLE_LABEL, useClinic } from "@/contexts/clinic-context";
 import { formatThaiDate } from "@/lib/utils";
 import type { AuditLog, Branch, StaffProfile, StaffRole } from "@/types/database";
@@ -91,6 +93,7 @@ export function SettingsView() {
   const [stRole, setStRole] = useState<StaffRole>("vet");
   const [stBranchId, setStBranchId] = useState("");
   const [stPin, setStPin] = useState("");
+  const [stPassword, setStPassword] = useState("");
   const [stComm, setStComm] = useState("10");
   const [editingStaff, setEditingStaff] = useState<StaffProfile | null>(null);
   const [editStName, setEditStName] = useState("");
@@ -371,6 +374,32 @@ export function SettingsView() {
       });
       if (error) throw new Error(error.message);
 
+      // If Admin provided a password (>= 6 chars), also create the real login account without signing Admin out
+      let authCreatedMsg = "";
+      if (stPassword.trim().length >= 6) {
+        const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+        const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+        const authEmail = usernameToAuthEmail(stPin.trim());
+        if (url && anon && authEmail) {
+          const tempClient = createClient(url, anon, {
+            auth: { persistSession: false, autoRefreshToken: false },
+          });
+          const { error: signUpErr } = await tempClient.auth.signUp({
+            email: authEmail,
+            password: stPassword.trim(),
+          });
+          if (signUpErr) {
+            if (signUpErr.message.toLowerCase().includes("already registered")) {
+              authCreatedMsg = " (บัญชีล็อกอินนี้มีอยู่แล้ว)";
+            } else {
+              toast.warning(`เพิ่มบุคลากรแล้ว แต่สร้างบัญชีล็อกอินไม่สำเร็จ: ${signUpErr.message}`);
+            }
+          } else {
+            authCreatedMsg = ` พร้อมบัญชีล็อกอิน (${stPin.trim()})`;
+          }
+        }
+      }
+
       await logAudit({
         action: "add_staff",
         entityType: "staff_profiles",
@@ -379,8 +408,9 @@ export function SettingsView() {
 
       setStName("");
       setStPin("");
+      setStPassword("");
       setStBranchId("");
-      toast.success("เพิ่มบุคลากรและสิทธิ์ใช้งานแล้ว");
+      toast.success(`เพิ่มบุคลากรและสิทธิ์ใช้งานแล้ว${authCreatedMsg}`);
       await refreshClinicMeta();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "เพิ่มบุคลากรไม่สำเร็จ");
@@ -848,6 +878,15 @@ export function SettingsView() {
                   value={stPin}
                   onChange={(e) => setStPin(e.target.value)}
                   placeholder="ชื่อผู้ใช้งาน เช่น vet1 *"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <Input
+                  type="password"
+                  minLength={6}
+                  value={stPassword}
+                  onChange={(e) => setStPassword(e.target.value)}
+                  placeholder="รหัสผ่าน 6+ ตัว (สร้างล็อกอิน)"
                 />
               </div>
               <div className="sm:col-span-1">

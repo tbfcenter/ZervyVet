@@ -72,13 +72,17 @@ export function InventoryView() {
     if (!supabase) return;
     setLoadingDetail(true);
     try {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("stock_movements")
         .select("*")
         .eq("product_id", product.id)
         .order("created_at", { ascending: false })
         .limit(15);
-      setDetailMovements((data ?? []) as StockMovement[]);
+      if (!error && Array.isArray(data)) {
+        setDetailMovements(data as StockMovement[]);
+      }
+    } catch {
+      setDetailMovements([]);
     } finally {
       setLoadingDetail(false);
     }
@@ -581,17 +585,19 @@ export function InventoryView() {
                         <tbody className="divide-y divide-[#E5E5E5]">
                           {batches
                             .filter((b) => b.product_id === detailProduct.id)
-                            .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date))
+                            .sort((a, b) =>
+                              (a.expiry_date ?? "").localeCompare(b.expiry_date ?? "")
+                            )
                             .map((b) => (
                               <tr key={b.id}>
                                 <td className="px-3 py-2 font-semibold text-[#042130]">
-                                  {b.lot_no}
+                                  {b.lot_no || "-"}
                                 </td>
                                 <td className="px-3 py-2 text-[#535862]">
-                                  {formatThaiDate(b.expiry_date)}
+                                  {b.expiry_date ? formatThaiDate(b.expiry_date) : "-"}
                                 </td>
                                 <td className="px-3 py-2 text-right font-bold text-[#0F766E]">
-                                  {b.qty_remaining} {detailProduct.base_unit}
+                                  {b.qty_remaining ?? 0} {detailProduct.base_unit}
                                 </td>
                               </tr>
                             ))}
@@ -627,7 +633,7 @@ export function InventoryView() {
                               {m.note || m.movement_type}
                             </p>
                             <p className="text-[11px] text-[#666666]">
-                              {formatThaiDate(m.created_at)}
+                              {m.created_at ? formatThaiDate(m.created_at) : "-"}
                             </p>
                           </div>
                           <span
