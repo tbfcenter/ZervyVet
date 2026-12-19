@@ -6,8 +6,10 @@ import {
   Database,
   Package,
   PackagePlus,
+  Pencil,
   Plus,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -99,6 +101,107 @@ export function InventoryView() {
       setDetailMovements([]);
     } finally {
       setLoadingDetail(false);
+    }
+  }
+
+  // Edit / Delete Product modal
+  const [editTarget, setEditTarget] = useState<Product | null>(null);
+  const [editSku, setEditSku] = useState("");
+  const [editBarcode, setEditBarcode] = useState("");
+  const [editName, setEditName] = useState("");
+  const [editCategory, setEditCategory] = useState<ProductCategory>("medicine");
+  const [editBaseUnit, setEditBaseUnit] = useState("เม็ด");
+  const [editPackUnit, setEditPackUnit] = useState("");
+  const [editConvRate, setEditConvRate] = useState("1");
+  const [editCostPrice, setEditCostPrice] = useState("0");
+  const [editSellPrice, setEditSellPrice] = useState("0");
+  const [editReorderPoint, setEditReorderPoint] = useState("5");
+  const [editTrackStock, setEditTrackStock] = useState(true);
+  const [editUsageInst, setEditUsageInst] = useState("");
+  const [savingEditProd, setSavingEditProd] = useState(false);
+  const [deleteProdTarget, setDeleteProdTarget] = useState<Product | null>(null);
+  const [deletingProd, setDeletingProd] = useState(false);
+
+  function openEditProduct(p: Product) {
+    setEditTarget(p);
+    setEditSku(p.sku || "");
+    setEditBarcode(p.barcode || "");
+    setEditName(p.name || "");
+    setEditCategory(p.category);
+    setEditBaseUnit(p.base_unit || "ชิ้น");
+    setEditPackUnit(p.pack_unit || "");
+    setEditConvRate(String(p.conversion_rate ?? 1));
+    setEditCostPrice(String(p.cost_price ?? 0));
+    setEditSellPrice(String(p.sell_price ?? 0));
+    setEditReorderPoint(String(p.reorder_point ?? 5));
+    setEditTrackStock(Boolean(p.is_track_stock));
+    setEditUsageInst(p.default_usage_instruction || "");
+  }
+
+  async function handleSaveEditProduct(e: React.FormEvent) {
+    e.preventDefault();
+    const supabase = getSupabaseClient();
+    if (!supabase || !editTarget || !editName.trim() || !editSku.trim()) return;
+
+    setSavingEditProd(true);
+    try {
+      const { error } = await supabase
+        .from("products")
+        .update({
+          sku: editSku.trim(),
+          barcode: editBarcode.trim() || null,
+          name: editName.trim(),
+          category: editCategory,
+          base_unit: editBaseUnit.trim() || "ชิ้น",
+          pack_unit: editPackUnit.trim() || null,
+          conversion_rate: Math.max(1, Number(editConvRate) || 1),
+          cost_price: Math.max(0, Number(editCostPrice) || 0),
+          sell_price: Math.max(0, Number(editSellPrice) || 0),
+          reorder_point: Math.max(0, Number(editReorderPoint) || 0),
+          is_track_stock: editTrackStock,
+          default_usage_instruction: editUsageInst.trim() || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", editTarget.id);
+
+      if (error) throw new Error(error.message);
+      toast.success(`อัปเดตข้อมูล "${editName.trim()}" เรียบร้อยแล้ว`);
+      setEditTarget(null);
+      if (detailProduct?.id === editTarget.id) setDetailProduct(null);
+      await loadInventory();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "แก้ไขสินค้าไม่สำเร็จ");
+    } finally {
+      setSavingEditProd(false);
+    }
+  }
+
+  async function handleDeleteProduct() {
+    const supabase = getSupabaseClient();
+    if (!supabase || !deleteProdTarget) return;
+
+    setDeletingProd(true);
+    try {
+      const { error } = await supabase
+        .from("products")
+        .delete()
+        .eq("id", deleteProdTarget.id);
+      if (error) {
+        if (error.message.toLowerCase().includes("foreign key") || error.code === "23503") {
+          throw new Error(
+            "ไม่สามารถลบรายการที่มีประวัติสั่งจ่ายหรือรับเข้าแล้วได้ (แนะนำให้แก้ไขชื่อหรือตั้งคงเหลือเป็น 0 แทน)"
+          );
+        }
+        throw new Error(error.message);
+      }
+      toast.success(`ลบรายการ "${deleteProdTarget.name}" แล้ว`);
+      setDeleteProdTarget(null);
+      if (detailProduct?.id === deleteProdTarget.id) setDetailProduct(null);
+      await loadInventory();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "ลบสินค้าไม่สำเร็จ");
+    } finally {
+      setDeletingProd(false);
     }
   }
 
@@ -421,7 +524,7 @@ export function InventoryView() {
                       )}
                       <th className="pb-2.5 pr-3 text-right">ราคาขาย</th>
                       <th className="pb-2.5 pr-3 text-right">คงเหลือ</th>
-                      <th className="pb-2.5 text-right">รับเข้า</th>
+                      <th className="pb-2.5 text-right">จัดการ</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E5E5E5]">
@@ -474,17 +577,37 @@ export function InventoryView() {
                             )}
                           </td>
                           <td className="py-3 text-right">
-                            {p.is_track_stock && (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              {p.is_track_stock && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setReceiveTarget(p)}
+                                >
+                                  <PackagePlus className="h-3.5 w-3.5" />
+                                  รับเข้า
+                                </Button>
+                              )}
                               <Button
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                onClick={() => setReceiveTarget(p)}
+                                aria-label={`แก้ไข ${p.name}`}
+                                onClick={() => openEditProduct(p)}
                               >
-                                <PackagePlus className="h-3.5 w-3.5" />
-                                รับเข้า
+                                <Pencil className="h-3.5 w-3.5" />
                               </Button>
-                            )}
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                aria-label={`ลบ ${p.name}`}
+                                onClick={() => setDeleteProdTarget(p)}
+                              >
+                                <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                              </Button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -524,14 +647,29 @@ export function InventoryView() {
                   {detailProduct.barcode ? ` · บาร์โค้ด: ${detailProduct.barcode}` : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setDetailProduct(null)}
-                aria-label="ปิดหน้าต่าง"
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const target = detailProduct;
+                    setDetailProduct(null);
+                    openEditProduct(target);
+                  }}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  แก้ไข
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setDetailProduct(null)}
+                  aria-label="ปิดหน้าต่าง"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
 
             <div className="space-y-5 overflow-y-auto p-6 text-xs sm:text-sm">
@@ -661,6 +799,206 @@ export function InventoryView() {
                   </div>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Edit Product */}
+      {editTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/55 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="sf-card flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white">
+            <div className="flex items-center justify-between border-b border-[#E5E5E5] px-6 py-4">
+              <h3 className="text-base font-bold text-[#042130]">
+                แก้ไขข้อมูลยา / สินค้า / บริการ
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={handleSaveEditProduct}
+              className="space-y-3.5 overflow-y-auto p-6"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">รหัสสินค้า (SKU) *</label>
+                  <Input
+                    required
+                    value={editSku}
+                    onChange={(e) => setEditSku(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">บาร์โค้ด (ถ้ามี)</label>
+                  <Input
+                    value={editBarcode}
+                    onChange={(e) => setEditBarcode(e.target.value)}
+                    placeholder="สแกนหรือกรอกบาร์โค้ด"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">ชื่อรายการ *</label>
+                <Input
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">หมวดหมู่</label>
+                  <select
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value as ProductCategory)}
+                    className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-3 text-xs font-semibold"
+                  >
+                    {Object.entries(CATEGORY_LABEL).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">หน่วยย่อย *</label>
+                  <Input
+                    required
+                    value={editBaseUnit}
+                    onChange={(e) => setEditBaseUnit(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">จุดสั่งซื้อซ้ำ</label>
+                  <Input
+                    type="number"
+                    min="0"
+                    value={editReorderPoint}
+                    onChange={(e) => setEditReorderPoint(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">หน่วยแพ็ค (ถ้ามี)</label>
+                  <Input
+                    value={editPackUnit}
+                    onChange={(e) => setEditPackUnit(e.target.value)}
+                    placeholder="เช่น แผง / กล่อง"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    อัตราแปลง (หน่วยย่อยต่อ 1 แพ็ค)
+                  </label>
+                  <Input
+                    type="number"
+                    min="1"
+                    value={editConvRate}
+                    onChange={(e) => setEditConvRate(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {canSeeCostAndProfit && (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">ราคาทุน (บาท)</label>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={editCostPrice}
+                      onChange={(e) => setEditCostPrice(e.target.value)}
+                    />
+                  </div>
+                )}
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">ราคาขาย (บาท) *</label>
+                  <Input
+                    required
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={editSellPrice}
+                    onChange={(e) => setEditSellPrice(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold">
+                  วิธีใช้เริ่มต้นบนฉลากยา
+                </label>
+                <Input
+                  value={editUsageInst}
+                  onChange={(e) => setEditUsageInst(e.target.value)}
+                  placeholder="เช่น ป้อนครั้งละ 1 เม็ด วันละ 2 ครั้ง หลังอาหาร"
+                />
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[#042130]">
+                <input
+                  type="checkbox"
+                  checked={editTrackStock}
+                  onChange={(e) => setEditTrackStock(e.target.checked)}
+                  className="h-4 w-4 accent-[#0F766E]"
+                />
+                ติดตามและตัดสต็อกอัตโนมัติ (นำติ๊กออกสำหรับค่าบริการ)
+              </label>
+              <div className="flex justify-end gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setEditTarget(null)}
+                >
+                  ยกเลิก
+                </Button>
+                <Button type="submit" disabled={savingEditProd}>
+                  {savingEditProd ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Delete Product Confirm */}
+      {deleteProdTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/55 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="sf-card w-full max-w-sm rounded-2xl bg-white p-6">
+            <h3 className="text-base font-bold text-[#042130]">ยืนยันลบรายการสินค้า</h3>
+            <p className="mt-2 text-xs leading-relaxed text-[#535862]">
+              ต้องการลบ{" "}
+              <span className="font-semibold text-[#042130]">{deleteProdTarget.name}</span>{" "}
+              ({deleteProdTarget.sku}) ออกจากคลังใช่หรือไม่?
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setDeleteProdTarget(null)}
+              >
+                ยกเลิก
+              </Button>
+              <Button
+                type="button"
+                disabled={deletingProd}
+                onClick={() => void handleDeleteProduct()}
+                className="bg-red-600 border-red-600 hover:bg-red-700"
+              >
+                {deletingProd ? "กำลังลบ..." : "ยืนยันลบ"}
+              </Button>
             </div>
           </div>
         </div>

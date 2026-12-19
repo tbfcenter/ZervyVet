@@ -67,6 +67,8 @@ export function BillingView() {
   const [vatMode, setVatMode] = useState<VatMode>("included");
   const [useDeposit, setUseDeposit] = useState("0");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const [splitCash, setSplitCash] = useState("0");
+  const [splitSecondMethod, setSplitSecondMethod] = useState<"transfer" | "credit_card">("transfer");
   const [printSize, setPrintSize] = useState<PrintSize>("80mm");
   const [lastInvoice, setLastInvoice] = useState<{
     invoice: Invoice;
@@ -188,6 +190,8 @@ export function BillingView() {
   );
   const depositUsed = Math.min(Math.max(0, Number(useDeposit) || 0), maxDeposit);
   const netPayable = Number(Math.max(0, grandTotal - depositUsed).toFixed(2));
+  const splitCashNum = Math.min(Math.max(0, Number(splitCash) || 0), netPayable);
+  const splitRemainder = Number(Math.max(0, netPayable - splitCashNum).toFixed(2));
 
   async function handleConfirmPayment() {
     const supabase = getSupabaseClient();
@@ -643,6 +647,65 @@ export function BillingView() {
                       {submitting ? "กำลังบันทึก..." : "รับชำระเงิน & ออกใบเสร็จ"}
                     </Button>
                   </div>
+
+                  {paymentMethod === "mixed" && (
+                    <div className="space-y-3 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-4">
+                      <p className="text-xs font-bold text-[#042130]">
+                        แยกชำระแบบผสม (เงินสด + โอนเงิน/บัตรเครดิต)
+                      </p>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#042130]">
+                            ยอดรับเงินสด (บาท)
+                          </label>
+                          <Input
+                            type="number"
+                            min="0"
+                            max={netPayable}
+                            step="0.01"
+                            value={splitCash}
+                            onChange={(e) => setSplitCash(e.target.value)}
+                            placeholder="0"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-semibold text-[#042130]">
+                            ช่องทางส่วนที่เหลือ
+                          </label>
+                          <select
+                            value={splitSecondMethod}
+                            onChange={(e) =>
+                              setSplitSecondMethod(
+                                e.target.value as "transfer" | "credit_card"
+                              )
+                            }
+                            className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-3 text-xs font-semibold"
+                          >
+                            <option value="transfer">โอนเงิน / PromptPay QR</option>
+                            <option value="credit_card">บัตรเครดิต</option>
+                          </select>
+                        </div>
+                        <div className="rounded-lg bg-white px-3 py-2 border border-[#E5E5E5]">
+                          <p className="text-[11px] text-[#535862]">
+                            ยอด{splitSecondMethod === "transfer" ? "โอน" : "รูดบัตร"}ส่วนที่เหลือ
+                          </p>
+                          <p className="mt-0.5 text-base font-bold text-[#0F766E]">
+                            {formatCurrencyTHB(splitRemainder)}
+                          </p>
+                        </div>
+                      </div>
+                      {splitSecondMethod === "transfer" && splitRemainder > 0 && (
+                        <PromptPayQr
+                          promptpayId={settings.promptpay_id ?? ""}
+                          amount={splitRemainder}
+                          clinicName={settings.clinic_name}
+                          bankName={settings.bank_name}
+                          bankAccountName={settings.bank_account_name}
+                          bankAccountNo={settings.bank_account_no}
+                        />
+                      )}
+                    </div>
+                  )}
 
                   {paymentMethod === "transfer" && (
                     <PromptPayQr

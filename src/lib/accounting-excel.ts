@@ -162,9 +162,13 @@ export async function exportMonthlyAccountingExcel(params: {
   const cnBefore = creditNotes.reduce((s, c) => s + Number(c.before_vat ?? 0), 0);
   const netOutputVat = Number(Math.max(0, grossOutputVat - cnVat).toFixed(2));
 
-  const inputBefore = purchaseTaxes.reduce((s, p) => s + Number(p.before_vat ?? 0), 0);
-  const inputVat = purchaseTaxes.reduce((s, p) => s + Number(p.vat_amount ?? 0), 0);
-  const inputTotal = purchaseTaxes.reduce((s, p) => s + Number(p.total_amount ?? 0), 0);
+  const vatPurchaseTaxes = purchaseTaxes.filter((p) => Number(p.vat_amount ?? 0) > 0);
+  const nonVatExpenses = purchaseTaxes.filter((p) => Number(p.vat_amount ?? 0) === 0);
+
+  const inputBefore = vatPurchaseTaxes.reduce((s, p) => s + Number(p.before_vat ?? 0), 0);
+  const inputVat = vatPurchaseTaxes.reduce((s, p) => s + Number(p.vat_amount ?? 0), 0);
+  const inputTotal = vatPurchaseTaxes.reduce((s, p) => s + Number(p.total_amount ?? 0), 0);
+  const nonVatTotal = nonVatExpenses.reduce((s, p) => s + Number(p.total_amount ?? 0), 0);
 
   const pp30Net = Number((netOutputVat - inputVat).toFixed(2));
   const whtTotal = whtList.reduce((s, w) => s + Number(w.wht_amount ?? 0), 0);
@@ -203,8 +207,9 @@ export async function exportMonthlyAccountingExcel(params: {
       netOutputVat,
       Number((grossOutputTotal - (cnBefore + cnVat)).toFixed(2)),
     ],
-    ["4. ยอดซื้อและภาษีซื้อ", inputBefore, inputVat, inputTotal],
-    ["5. รวมภาษีหัก ณ ที่จ่าย (ภ.ง.ด.3 / ภ.ง.ด.53)", null, whtTotal, null],
+    ["4. ยอดซื้อและภาษีซื้อ (มี VAT 7%)", inputBefore, inputVat, inputTotal],
+    ["5. รวมค่าใช้จ่ายทั่วไป (ไม่มี VAT · ไม่คำนวณ ภ.พ.30)", nonVatTotal, 0, nonVatTotal],
+    ["6. รวมภาษีหัก ณ ที่จ่าย (ภ.ง.ด.3 / ภ.ง.ด.53)", null, whtTotal, null],
   ];
 
   sumData.forEach((vals, idx) => {
@@ -314,7 +319,7 @@ export async function exportMonthlyAccountingExcel(params: {
   ]);
   styleTableHeaderRow(inHead);
 
-  purchaseTaxes.forEach((p, idx) => {
+  vatPurchaseTaxes.forEach((p, idx) => {
     const r = wsIn.addRow([
       idx + 1,
       fmtDateDMY(p.tax_date),
@@ -335,12 +340,63 @@ export async function exportMonthlyAccountingExcel(params: {
     "",
     "",
     "",
-    `รวมภาษีซื้อ (${purchaseTaxes.length} ฉบับ)`,
+    `รวมภาษีซื้อ (${vatPurchaseTaxes.length} ฉบับ)`,
     inputBefore,
     inputVat,
     inputTotal,
   ]);
   styleTotalRow(inTotal, [7, 8, 9]);
+
+  // =========================================================================
+  // SHEET 3.5: ค่าใช้จ่ายทั่วไป_NonVAT
+  // =========================================================================
+  const wsExp = wb.addWorksheet("ค่าใช้จ่ายทั่วไป_NonVAT");
+  wsExp.columns = [
+    { width: 8 },
+    { width: 14 },
+    { width: 20 },
+    { width: 28 },
+    { width: 38 },
+    { width: 18 },
+  ];
+  applySheetHeader(
+    wsExp,
+    6,
+    `รายงานค่าใช้จ่ายทั่วไป (ไม่มี VAT) ประจำเดือน ${monthStr}`,
+    subtitle
+  );
+
+  const expHead = wsExp.addRow([
+    "ลำดับ",
+    "วัน/เดือน/ปี",
+    "เลขที่อ้างอิง",
+    "ผู้รับเงิน / ร้านค้า",
+    "หมวดหมู่ / รายละเอียด",
+    "จำนวนเงิน (บาท)",
+  ]);
+  styleTableHeaderRow(expHead);
+
+  nonVatExpenses.forEach((p, idx) => {
+    const r = wsExp.addRow([
+      idx + 1,
+      fmtDateDMY(p.tax_date),
+      p.tax_invoice_no,
+      p.vendor_name,
+      p.description || "-",
+      Number(p.total_amount),
+    ]);
+    styleDataRow(r, idx, [6], [1, 2, 3]);
+  });
+
+  const expTotal = wsExp.addRow([
+    "",
+    "",
+    "",
+    "",
+    `รวมค่าใช้จ่ายทั่วไป (${nonVatExpenses.length} รายการ)`,
+    nonVatTotal,
+  ]);
+  styleTotalRow(expTotal, [6]);
 
   // =========================================================================
   // SHEET 4: หักณที่จ่าย_50ทวิ

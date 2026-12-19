@@ -90,23 +90,72 @@ export function VaccineProtocolPanel({
   const [saving, setSaving] = useState(false);
   const [printCert, setPrintCert] = useState(false);
 
-  // Auto-load remembered vet license number (ว.XXXX) & signature for the current doctor
+  // Auto-load remembered vet license number (ว.XXXX) & signature (localStorage + Supabase cloud sync across devices)
   useEffect(() => {
-    if (typeof window === "undefined" || !vetName.trim()) return;
-    try {
-      const raw = window.localStorage.getItem(VET_LICENSE_KEY);
-      if (raw) {
-        const map = JSON.parse(raw) as Record<string, string>;
-        if (map[vetName.trim()]) setVetLicense(map[vetName.trim()]);
+    const cleanName = vetName.trim();
+    if (!cleanName) return;
+
+    let hasLocalLic = false;
+    let hasLocalSig = false;
+    if (typeof window !== "undefined") {
+      try {
+        const raw = window.localStorage.getItem(VET_LICENSE_KEY);
+        if (raw) {
+          const map = JSON.parse(raw) as Record<string, string>;
+          if (map[cleanName]) {
+            setVetLicense(map[cleanName]);
+            hasLocalLic = true;
+          }
+        }
+        const rawSig = window.localStorage.getItem(VET_SIGNATURE_KEY);
+        if (rawSig) {
+          const sigMap = JSON.parse(rawSig) as Record<string, string>;
+          if (sigMap[cleanName]) {
+            setVetSignature(sigMap[cleanName]);
+            hasLocalSig = true;
+          }
+        }
+      } catch {
+        // ignore
       }
-      const rawSig = window.localStorage.getItem(VET_SIGNATURE_KEY);
-      if (rawSig) {
-        const sigMap = JSON.parse(rawSig) as Record<string, string>;
-        if (sigMap[vetName.trim()]) setVetSignature(sigMap[vetName.trim()]);
-      }
-    } catch {
-      // ignore
     }
+
+    if (hasLocalLic && hasLocalSig) return;
+
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    void (async () => {
+      const [vacRes, sigRes] = await Promise.all([
+        !hasLocalLic
+          ? supabase
+              .from("vaccine_records")
+              .select("vet_name")
+              .ilike("vet_name", `%${cleanName}%`)
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+        !hasLocalSig
+          ? supabase
+              .from("visit_attachments")
+              .select("file_url")
+              .ilike("caption", `ลายเซ็นสัตวแพทย์:%${cleanName}%`)
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle()
+          : Promise.resolve({ data: null }),
+      ]);
+
+      const foundVet = (vacRes.data as { vet_name?: string | null } | null)?.vet_name;
+      if (foundVet) {
+        const match = foundVet.match(/ว\.\s*[A-Za-z0-9-]+/);
+        if (match) setVetLicense(match[0].replace(/\s+/g, ""));
+      }
+
+      const foundSig = (sigRes.data as { file_url?: string | null } | null)?.file_url;
+      if (foundSig) setVetSignature(foundSig);
+    })();
   }, [vetName]);
 
   function handleSignPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {

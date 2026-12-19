@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { NAV_GROUPS, NAV_ITEMS, type NavGroup, type NavItem } from "@/lib/navigation";
+import { getHiddenModules } from "@/lib/module-prefs";
 import { ROLE_LABEL, useClinic } from "@/contexts/clinic-context";
 import { cn, formatThaiDate } from "@/lib/utils";
 import { isDemoModeActive, isRealSupabaseConfigured } from "@/lib/supabase";
@@ -93,6 +94,14 @@ function SidebarContent({
 
   // Secondary groups can be folded to keep sidebar concise on smaller laptop screens
   const [foldedGroups, setFoldedGroups] = useState<Record<string, boolean>>({});
+  const [hiddenModules, setHiddenModulesState] = useState<string[]>([]);
+
+  useEffect(() => {
+    const sync = () => setHiddenModulesState(getHiddenModules());
+    sync();
+    window.addEventListener("zervy-modules-changed", sync);
+    return () => window.removeEventListener("zervy-modules-changed", sync);
+  }, []);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
@@ -219,7 +228,10 @@ function SidebarContent({
       >
         {NAV_GROUPS.map((group, groupIndex) => {
           const items = NAV_ITEMS.filter(
-            (item) => item.group === group && item.roles.includes(currentStaff.role)
+            (item) =>
+              item.group === group &&
+              item.roles.includes(currentStaff.role) &&
+              !hiddenModules.includes(item.href)
           );
           if (items.length === 0) return null;
 

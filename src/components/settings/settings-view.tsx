@@ -6,12 +6,14 @@ import {
   Coins,
   Database,
   Image as ImageIcon,
+  KeyRound,
   Landmark,
   Lock,
   Pencil,
   Plus,
   Save,
   Shield,
+  SlidersHorizontal,
   Trash2,
   Upload,
   Users,
@@ -21,6 +23,11 @@ import { createClient } from "@supabase/supabase-js";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { usernameToAuthEmail } from "@/lib/auth-username";
+import {
+  getHiddenModules,
+  OPTIONAL_MODULES,
+  setHiddenModules,
+} from "@/lib/module-prefs";
 import { ROLE_LABEL, useClinic } from "@/contexts/clinic-context";
 import { formatThaiDate } from "@/lib/utils";
 import type { AuditLog, Branch, StaffProfile, StaffRole } from "@/types/database";
@@ -95,6 +102,97 @@ export function SettingsView() {
   const [stPin, setStPin] = useState("");
   const [stPassword, setStPassword] = useState("");
   const [stComm, setStComm] = useState("10");
+
+  // Module visibility preferences
+  const [hiddenModules, setHiddenModulesState] = useState<string[]>([]);
+
+  // Staff password management modal
+  const [pwdStaff, setPwdStaff] = useState<StaffProfile | null>(null);
+  const [newStaffPwd, setNewStaffPwd] = useState("");
+  const [savingPwd, setSavingPwd] = useState(false);
+
+  useEffect(() => {
+    setHiddenModulesState(getHiddenModules());
+  }, []);
+
+  function toggleModuleVisibility(href: string) {
+    setHiddenModulesState((prev) => {
+      const next = prev.includes(href)
+        ? prev.filter((x) => x !== href)
+        : [...prev, href];
+      setHiddenModules(next);
+      return next;
+    });
+  }
+
+  async function handleStaffAuthAction(action: "set_password" | "disable") {
+    if (!pwdStaff) return;
+    if (action === "set_password" && newStaffPwd.trim().length < 6) {
+      toast.error("รหัสผ่านต้องมีความยาวอย่างน้อย 6 ตัวอักษร");
+      return;
+    }
+
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    setSavingPwd(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) throw new Error("กรุณาเข้าสู่ระบบผู้บริหารก่อนดำเนินการ");
+
+      const res = await fetch("/api/admin/staff-auth", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          action,
+          username: pwdStaff.pin_code,
+          password: newStaffPwd.trim(),
+        }),
+      });
+      const json = (await res.json()) as {
+        ok?: boolean;
+        code?: string;
+        message?: string;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        if (json.code === "NO_SERVICE_ROLE" && action === "set_password") {
+          const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+          const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+          const authEmail = usernameToAuthEmail(pwdStaff.pin_code);
+          if (url && anon && authEmail) {
+            const tempClient = createClient(url, anon, {
+              auth: { persistSession: false, autoRefreshToken: false },
+            });
+            const { error: signUpErr } = await tempClient.auth.signUp({
+              email: authEmail,
+              password: newStaffPwd.trim(),
+            });
+            if (!signUpErr) {
+              toast.success(`สร้างบัญชีล็อกอิน (${pwdStaff.pin_code}) พร้อมรหัสผ่านแล้ว`);
+              setPwdStaff(null);
+              setNewStaffPwd("");
+              return;
+            }
+          }
+        }
+        throw new Error(json.error || "ดำเนินการไม่สำเร็จ");
+      }
+
+      toast.success(json.message || "อัปเดตสิทธิ์เข้าสู่ระบบแล้ว");
+      setPwdStaff(null);
+      setNewStaffPwd("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "ดำเนินการไม่สำเร็จ");
+    } finally {
+      setSavingPwd(false);
+    }
+  }
   const [editingStaff, setEditingStaff] = useState<StaffProfile | null>(null);
   const [editStName, setEditStName] = useState("");
   const [editStRole, setEditStRole] = useState<StaffRole>("vet");
@@ -713,6 +811,53 @@ export function SettingsView() {
         </Card>
       )}
 
+      {/* Optional Modules Visibility Control (shown inside Clinic tab) */}
+      {tab === "clinic" && (
+        <Card>
+          <CardHeader>
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-[#0D9488]" />
+              <div>
+                <h2 className="text-sm font-bold text-[#042130]">
+                  เปิด/ปิดแผนกบนแถบเมนูด้านซ้าย
+                </h2>
+                <p className="text-xs text-[#535862]">
+                  ซ่อนแผนกที่คลินิกไม่ได้ใช้งาน เพื่อให้พนักงานหน้าเคาน์เตอร์และคุณหมอใช้งานได้เรียบง่ายขึ้น
+                </p>
+              </div>
+            </div>
+          </CardHeader>
+          <CardBody>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {OPTIONAL_MODULES.map((mod) => {
+                const enabled = !hiddenModules.includes(mod.href);
+                return (
+                  <label
+                    key={mod.href}
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3.5 transition-colors ${
+                      enabled
+                        ? "border-[#99F6E4] bg-[#F0FDFA]"
+                        : "border-[#E5E5E5] bg-[#F8FAFC] opacity-75"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      onChange={() => toggleModuleVisibility(mod.href)}
+                      className="mt-0.5 h-4 w-4 accent-[#0F766E]"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#042130]">{mod.label}</p>
+                      <p className="mt-0.5 text-[11px] text-[#535862]">{mod.desc}</p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </CardBody>
+        </Card>
+      )}
+
       {/* TAB 2: Branches (Add, Edit, Delete) */}
       {tab === "branches" && (
         <Card>
@@ -942,6 +1087,18 @@ export function SettingsView() {
                       >
                         <Coins className="h-3.5 w-3.5 text-[#0F766E]" />
                         ค่ามือ / คอมมิชชัน ({ruleCount})
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setPwdStaff(s);
+                          setNewStaffPwd("");
+                        }}
+                      >
+                        <KeyRound className="h-3.5 w-3.5 text-[#042130]" />
+                        รหัสผ่าน
                       </Button>
                       <Button
                         type="button"
@@ -1237,6 +1394,77 @@ export function SettingsView() {
               >
                 {deleting ? "กำลังลบ..." : "ยืนยันลบ"}
               </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Staff Password & Access Management */}
+      {pwdStaff && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/55 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="sf-card w-full max-w-md rounded-2xl bg-white">
+            <div className="flex items-center justify-between border-b border-[#E5E5E5] px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-[#042130]">
+                  จัดการบัญชีล็อกอินพนักงาน
+                </h3>
+                <p className="text-xs text-[#535862]">
+                  {pwdStaff.full_name} · ชื่อผู้ใช้งาน:{" "}
+                  <span className="font-semibold text-[#042130]">{pwdStaff.pin_code}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPwdStaff(null)}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-4 p-6">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-[#042130]">
+                  ตั้งรหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)
+                </label>
+                <Input
+                  type="password"
+                  minLength={6}
+                  value={newStaffPwd}
+                  onChange={(e) => setNewStaffPwd(e.target.value)}
+                  placeholder="กรอกรหัสผ่านใหม่ให้พนักงาน"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={savingPwd || pwdStaff.id === currentStaff.id}
+                  onClick={() => void handleStaffAuthAction("disable")}
+                  className="border-red-300 text-red-700 hover:bg-red-50"
+                >
+                  ระงับสิทธิ์เข้าสู่ระบบ
+                </Button>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setPwdStaff(null)}
+                  >
+                    ยกเลิก
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={savingPwd}
+                    onClick={() => void handleStaffAuthAction("set_password")}
+                  >
+                    {savingPwd ? "กำลังบันทึก..." : "บันทึกรหัสผ่าน"}
+                  </Button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
