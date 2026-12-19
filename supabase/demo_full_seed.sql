@@ -1,5 +1,5 @@
 -- ============================================================================
--- FULL DEMO SEED: ข้อมูลจำลองครบทุกหมวดหมู่สำหรับทดสอบระบบ VetCore Clinic
+-- FULL DEMO SEED: ข้อมูลจำลองครบทุกหมวดหมู่สำหรับทดสอบระบบ Zervy Vet
 -- วิธีใช้: คัดลอกทั้งหมดไปวางใน Supabase SQL Editor แล้วกด Run
 -- (ออกแบบให้รันซ้ำได้ปลอดภัย และไม่ทับชื่อคลินิก/โลโก้/เลขบัญชีที่ตั้งไว้แล้ว)
 -- ============================================================================
@@ -335,9 +335,9 @@ begin
   if not exists (select 1 from public.vaccine_records where pet_id = v_pet1) then
     insert into public.vaccine_records (pet_id, visit_id, vaccine_name, protocol_type, dose_number, administered_date, next_due_date, lot_no, vet_name)
     values
-      (v_pet1, v_vis_billed, 'วัคซีนรวมสุนัข 5 โรค', 'vaccine', 'กระตุ้นประจำปี', current_date - 350, current_date + 15, 'LOT-VAC-2501', 'สพ.ญ.พิมพ์ชนก (สัตวแพทย์)'),
-      (v_pet1, v_vis_billed, 'ป้องกันเห็บหมัดและพยาธิหนอนหัวใจ', 'tick_flea', 'รายเดือน', current_date - 20, current_date + 10, 'LOT-TF-2601', 'สพ.ญ.พิมพ์ชนก (สัตวแพทย์)'),
-      (v_pet3, v_vis_ready, 'วัคซีนพิษสุนัขบ้า', 'vaccine', 'เข็มที่ 1', current_date, current_date + 365, 'LOT-RAB-2604', 'สพ.ญ.พิมพ์ชนก (สัตวแพทย์)');
+      (v_pet1, v_vis_billed, 'วัคซีนรวมสุนัข 5 โรค', 'vaccine', 'กระตุ้นประจำปี', current_date - 350, current_date + 15, 'LOT-VAC-2501', 'สพ.ญ.พิมพ์ชนก (ว.4512)'),
+      (v_pet1, v_vis_billed, 'ป้องกันเห็บหมัดและพยาธิหนอนหัวใจ', 'tick_flea', 'รายเดือน', current_date - 20, current_date + 10, 'LOT-TF-2601', 'สพ.ญ.พิมพ์ชนก (ว.4512)'),
+      (v_pet3, v_vis_ready, 'วัคซีนพิษสุนัขบ้า', 'vaccine', 'เข็มที่ 1', current_date, current_date + 365, 'LOT-RAB-2604', 'สพ.ญ.พิมพ์ชนก (ว.4512)');
   end if;
 
   -- 18. ใบประเมินค่ารักษา (Treatment Estimates)
@@ -384,6 +384,15 @@ begin
     values
       (v_br_hq, current_date, 'SIV-DEMO-001', 'บจก. เวชภัณฑ์สัตว์ไทย', '0105558009911', 'สั่งซื้อวัคซีนรวมและยาปฏิชีวนะ', 4200, 294, 4494),
       (v_br_hq, current_date - 2, 'SIV-DEMO-002', 'บจก. สยามเพ็ทฟู้ด ซัพพลาย', '0105561004422', 'สั่งซื้ออาหารสัตว์สูตรประกอบการรักษา', 2800, 196, 2996);
+  end if;
+
+  -- ค่าใช้จ่ายทั่วไป (Non-VAT) สำหรับแท็บค่าใช้จ่ายทั่วไป
+  if not exists (select 1 from public.purchase_tax_records where tax_invoice_no = 'EXP-DEMO-001') then
+    insert into public.purchase_tax_records (branch_id, tax_date, tax_invoice_no, vendor_name, vendor_tax_id, description, before_vat, vat_amount, total_amount)
+    values
+      (v_br_hq, current_date - 1, 'EXP-DEMO-001', 'ทีมงานประจำคลินิก', null, '[เงินเดือน / ค่าแรงพนักงาน] ค่าแรงและค่ามือประจำงวด', 32000, 0, 32000),
+      (v_br_hq, current_date - 3, 'EXP-DEMO-002', 'เจ้าของอาคารพาณิชย์', null, '[ค่าเช่าสถานที่] ค่าเช่าอาคารคลินิกประจำเดือน', 18000, 0, 18000),
+      (v_br_hq, current_date - 2, 'EXP-DEMO-003', 'การไฟฟ้าส่วนภูมิภาค', null, '[ค่าน้ำ / ค่าไฟฟ้า / อินเทอร์เน็ต] ค่าไฟฟ้าประจำเดือน', 4850, 0, 4850);
   end if;
 
   insert into public.wht_certificates (branch_id, cert_no, payment_date, form_type, payee_name, payee_tax_id, payee_address, income_type, gross_amount, wht_rate, wht_amount)
