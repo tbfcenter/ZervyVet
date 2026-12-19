@@ -58,6 +58,9 @@ export default function PetParentPortalPage() {
   const [stickersByVisitId, setStickersByVisitId] = useState<
     Record<string, Array<{ id: string; file_url: string; caption: string | null }>>
   >({});
+  const [signaturesByVisitId, setSignaturesByVisitId] = useState<
+    Record<string, { file_url: string; caption: string | null }>
+  >({});
   const [previewPhoto, setPreviewPhoto] = useState<{
     url: string;
     caption: string;
@@ -77,12 +80,16 @@ export default function PetParentPortalPage() {
         .from("visit_attachments")
         .select("id, visit_id, file_url, caption")
         .in("visit_id", visitIds)
-        .ilike("caption", "สติ๊กเกอร์วัคซีน%");
+        .or("caption.ilike.สติ๊กเกอร์วัคซีน%,caption.ilike.ลายเซ็นสัตวแพทย์%");
 
       if (!data) return;
-      const grouped: Record<
+      const groupedStickers: Record<
         string,
         Array<{ id: string; file_url: string; caption: string | null }>
+      > = {};
+      const groupedSigs: Record<
+        string,
+        { file_url: string; caption: string | null }
       > = {};
       for (const row of data as Array<{
         id: string;
@@ -90,14 +97,22 @@ export default function PetParentPortalPage() {
         file_url: string;
         caption: string | null;
       }>) {
-        if (!grouped[row.visit_id]) grouped[row.visit_id] = [];
-        grouped[row.visit_id].push({
-          id: row.id,
-          file_url: row.file_url,
-          caption: row.caption,
-        });
+        if (row.caption?.startsWith("ลายเซ็นสัตวแพทย์")) {
+          groupedSigs[row.visit_id] = {
+            file_url: row.file_url,
+            caption: row.caption,
+          };
+        } else {
+          if (!groupedStickers[row.visit_id]) groupedStickers[row.visit_id] = [];
+          groupedStickers[row.visit_id].push({
+            id: row.id,
+            file_url: row.file_url,
+            caption: row.caption,
+          });
+        }
       }
-      setStickersByVisitId(grouped);
+      setStickersByVisitId(groupedStickers);
+      setSignaturesByVisitId(groupedSigs);
     })();
   }, [vaccines]);
 
@@ -453,10 +468,24 @@ export default function PetParentPortalPage() {
                           </div>
 
                           {v.visit_id &&
-                            stickersByVisitId[v.visit_id] &&
-                            stickersByVisitId[v.visit_id].length > 0 && (
-                              <div className="mt-2 flex flex-wrap gap-2 pt-1">
-                                {stickersByVisitId[v.visit_id].map((st) => (
+                            (signaturesByVisitId[v.visit_id] ||
+                              (stickersByVisitId[v.visit_id] &&
+                                stickersByVisitId[v.visit_id].length > 0)) && (
+                              <div className="mt-2 flex flex-wrap items-center gap-2.5 pt-1">
+                                {signaturesByVisitId[v.visit_id] && (
+                                  <div className="flex items-center gap-2 rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1.5">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={signaturesByVisitId[v.visit_id].file_url}
+                                      alt="ลายเซ็นสัตวแพทย์"
+                                      className="h-9 max-w-[110px] object-contain"
+                                    />
+                                    <span className="text-[10px] font-medium text-[#535862]">
+                                      รับรองโดยสัตวแพทย์
+                                    </span>
+                                  </div>
+                                )}
+                                {(stickersByVisitId[v.visit_id] ?? []).map((st) => (
                                   <button
                                     key={st.id}
                                     type="button"

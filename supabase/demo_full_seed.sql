@@ -340,6 +340,26 @@ begin
       (v_pet3, v_vis_ready, 'วัคซีนพิษสุนัขบ้า', 'vaccine', 'เข็มที่ 1', current_date, current_date + 365, 'LOT-RAB-2604', 'สพ.ญ.พิมพ์ชนก (ว.4512)');
   end if;
 
+  -- ลายเซ็นสัตวแพทย์ตัวอย่าง (Demo Signature) สำหรับแสดงบน /portal/HN-0001 และ /portal/HN-0003
+  if v_vis_billed is not null and not exists (select 1 from public.visit_attachments where visit_id = v_vis_billed and caption like 'ลายเซ็นสัตวแพทย์%') then
+    insert into public.visit_attachments (visit_id, file_url, file_type, caption)
+    values (
+      v_vis_billed,
+      'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%2080%22%3E%3Cpath%20d%3D%22M18%2058%20C32%2020%2C%2048%2018%2C%2044%2048%20C42%2062%2C%2062%2028%2C%2076%2044%20C84%2054%2C%2096%2030%2C%20112%2042%20C128%2054%2C%20144%2022%2C%20162%2042%20C178%2056%2C%20205%2034%2C%20242%2044%22%20fill%3D%22none%22%20stroke%3D%22%23042130%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M26%2066%20Q130%2056%20234%2064%22%20fill%3D%22none%22%20stroke%3D%22%230F766E%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E',
+      'other',
+      'ลายเซ็นสัตวแพทย์: สพ.ญ.พิมพ์ชนก (ว.4512)'
+    );
+  end if;
+  if v_vis_ready is not null and not exists (select 1 from public.visit_attachments where visit_id = v_vis_ready and caption like 'ลายเซ็นสัตวแพทย์%') then
+    insert into public.visit_attachments (visit_id, file_url, file_type, caption)
+    values (
+      v_vis_ready,
+      'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%2080%22%3E%3Cpath%20d%3D%22M18%2058%20C32%2020%2C%2048%2018%2C%2044%2048%20C42%2062%2C%2062%2028%2C%2076%2044%20C84%2054%2C%2096%2030%2C%20112%2042%20C128%2054%2C%20144%2022%2C%20162%2042%20C178%2056%2C%20205%2034%2C%20242%2044%22%20fill%3D%22none%22%20stroke%3D%22%23042130%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3Cpath%20d%3D%22M26%2066%20Q130%2056%20234%2064%22%20fill%3D%22none%22%20stroke%3D%22%230F766E%22%20stroke-width%3D%221.5%22%20stroke-linecap%3D%22round%22%2F%3E%3C%2Fsvg%3E',
+      'other',
+      'ลายเซ็นสัตวแพทย์: สพ.ญ.พิมพ์ชนก (ว.4512)'
+    );
+  end if;
+
   -- 18. ใบประเมินค่ารักษา (Treatment Estimates)
   insert into public.treatment_estimates (branch_id, estimate_no, visit_id, pet_id, owner_id, title, items_json, total_amount, status)
   values (

@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { CalendarPlus, Camera, Printer, ShieldCheck, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CalendarPlus, Camera, PenTool, Printer, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient } from "@/lib/supabase";
 import { useClinic } from "@/contexts/clinic-context";
@@ -38,6 +38,7 @@ function addDaysIso(days: number): string {
 }
 
 const VET_LICENSE_KEY = "zervy_vet_license_by_vet_v1";
+const VET_SIGNATURE_KEY = "zervy_vet_signature_by_vet_v1";
 
 async function compressStickerImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -80,23 +81,95 @@ export function VaccineProtocolPanel({
   const [lotNo, setLotNo] = useState("");
   const [vetLicense, setVetLicense] = useState("");
   const [stickerPhoto, setStickerPhoto] = useState<string | null>(null);
+  const [vetSignature, setVetSignature] = useState<string | null>(null);
+  const [showSignPad, setShowSignPad] = useState(false);
+  const signCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const drawingRef = useRef(false);
   const [nextDueDate, setNextDueDate] = useState(addDaysIso(28));
   const [autoCreateAppt, setAutoCreateAppt] = useState(true);
   const [saving, setSaving] = useState(false);
   const [printCert, setPrintCert] = useState(false);
 
-  // Auto-load remembered vet license number (ว.XXXX) for the current doctor
+  // Auto-load remembered vet license number (ว.XXXX) & signature for the current doctor
   useEffect(() => {
     if (typeof window === "undefined" || !vetName.trim()) return;
     try {
       const raw = window.localStorage.getItem(VET_LICENSE_KEY);
-      if (!raw) return;
-      const map = JSON.parse(raw) as Record<string, string>;
-      if (map[vetName.trim()]) setVetLicense(map[vetName.trim()]);
+      if (raw) {
+        const map = JSON.parse(raw) as Record<string, string>;
+        if (map[vetName.trim()]) setVetLicense(map[vetName.trim()]);
+      }
+      const rawSig = window.localStorage.getItem(VET_SIGNATURE_KEY);
+      if (rawSig) {
+        const sigMap = JSON.parse(rawSig) as Record<string, string>;
+        if (sigMap[vetName.trim()]) setVetSignature(sigMap[vetName.trim()]);
+      }
     } catch {
       // ignore
     }
   }, [vetName]);
+
+  function handleSignPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    drawingRef.current = true;
+    ctx.strokeStyle = "#042130";
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY);
+    canvas.setPointerCapture(e.pointerId);
+  }
+
+  function handleSignPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (!drawingRef.current) return;
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / rect.width;
+    const scaleY = canvas.height / rect.height;
+    ctx.lineTo((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY);
+    ctx.stroke();
+  }
+
+  function handleSignPointerUp() {
+    drawingRef.current = false;
+  }
+
+  function clearSignCanvas() {
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function saveSignatureFromCanvas() {
+    const canvas = signCanvasRef.current;
+    if (!canvas) return;
+    const dataUrl = canvas.toDataURL("image/png");
+    setVetSignature(dataUrl);
+    setShowSignPad(false);
+    if (typeof window !== "undefined" && vetName.trim()) {
+      try {
+        const raw = window.localStorage.getItem(VET_SIGNATURE_KEY);
+        const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+        map[vetName.trim()] = dataUrl;
+        window.localStorage.setItem(VET_SIGNATURE_KEY, JSON.stringify(map));
+      } catch {
+        // ignore
+      }
+    }
+    toast.success("บันทึกลายเซ็นสัตวแพทย์ประจำตัวเรียบร้อยแล้ว");
+  }
 
   async function handleStickerUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -183,6 +256,15 @@ export function VaccineProtocolPanel({
           file_url: stickerPhoto,
           file_type: "other",
           caption: `สติ๊กเกอร์วัคซีน: ${vaccineName.trim()}${lotNo.trim() ? ` (Lot ${lotNo.trim()})` : ""}`,
+        });
+      }
+
+      if (vetSignature) {
+        await supabase.from("visit_attachments").insert({
+          visit_id: visitId,
+          file_url: vetSignature,
+          file_type: "other",
+          caption: `ลายเซ็นสัตวแพทย์: ${formattedVet || "สัตวแพทย์ผู้ฉีด"}`,
         });
       }
 
@@ -349,6 +431,80 @@ export function VaccineProtocolPanel({
             </div>
           )}
 
+          {/* Vet Digital Signature Row */}
+          <div className="rounded-lg border border-[#E5E5E5] bg-white p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs">
+                <PenTool className="h-3.5 w-3.5 text-[#0D9488]" />
+                <span className="font-semibold text-[#042130]">
+                  ลายเซ็นสัตวแพทย์ประจำตัว
+                </span>
+                {vetSignature && (
+                  <Badge tone="brand">บันทึกไว้แล้ว</Badge>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                {vetSignature && !showSignPad && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={vetSignature}
+                    alt="ลายเซ็นสัตวแพทย์"
+                    className="h-8 max-w-[120px] rounded border border-[#E5E5E5] bg-[#F8FAFC] px-2 object-contain"
+                  />
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setShowSignPad((v) => !v)}
+                >
+                  <PenTool className="h-3.5 w-3.5" />
+                  {showSignPad
+                    ? "ปิดช่องเซ็น"
+                    : vetSignature
+                    ? "เซ็นใหม่"
+                    : "เซ็นลายเซ็นหมอ"}
+                </Button>
+              </div>
+            </div>
+
+            {showSignPad && (
+              <div className="mt-3 space-y-2">
+                <p className="text-[11px] text-[#535862]">
+                  ใช้นิ้ว เมาส์ หรือปากกาแท็บเล็ตเซ็นชื่อในกรอบด้านล่าง (ระบบจะจำลายเซ็นไว้ให้ ไม่ต้องเซ็นใหม่ทุกรอบ)
+                </p>
+                <canvas
+                  ref={signCanvasRef}
+                  width={440}
+                  height={130}
+                  onPointerDown={handleSignPointerDown}
+                  onPointerMove={handleSignPointerMove}
+                  onPointerUp={handleSignPointerUp}
+                  onPointerLeave={handleSignPointerUp}
+                  className="h-[130px] w-full max-w-[440px] touch-none rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] cursor-crosshair"
+                />
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={clearSignCanvas}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    ล้างกรอบ
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={saveSignatureFromCanvas}
+                  >
+                    บันทึกลายเซ็น
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex min-h-[36px] cursor-pointer items-center gap-2 text-xs text-[#101314]">
               <input
@@ -443,9 +599,23 @@ export function VaccineProtocolPanel({
           </table>
 
           <div className="mt-8 flex justify-end">
-            <div className="w-56 text-center">
-              <div className="border-b border-black pb-6" />
-              <p className="mt-1 font-semibold">{vetName || "สัตวแพทย์ผู้ตรวจรับรอง"}</p>
+            <div className="w-60 text-center">
+              <div className="flex h-14 items-end justify-center border-b border-black pb-1">
+                {vetSignature && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={vetSignature}
+                    alt="ลายเซ็นสัตวแพทย์"
+                    className="max-h-12 max-w-[180px] object-contain"
+                  />
+                )}
+              </div>
+              <p className="mt-1 font-semibold">
+                {vetName || "สัตวแพทย์ผู้ตรวจรับรอง"}
+                {vetLicense.trim() && !vetName.includes("ว.")
+                  ? ` (${vetLicense.trim().startsWith("ว.") ? vetLicense.trim() : `ว.${vetLicense.trim()}`})`
+                  : ""}
+              </p>
               <p className="text-[10px]">สัตวแพทย์ประจำคลินิก</p>
             </div>
           </div>
