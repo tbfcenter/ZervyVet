@@ -15,10 +15,11 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { nextDocNo } from "@/lib/enterprise-tx";
 import { useClinic } from "@/contexts/clinic-context";
 import { exportMonthlyAccountingExcel } from "@/lib/accounting-excel";
 import { PAYMENT_STATUS_TH } from "@/lib/labels";
-import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
+import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type {
   Invoice,
   Owner,
@@ -415,8 +416,14 @@ export function AccountingView() {
 
     setSavingCn(true);
     try {
-      const yyyymmdd = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-      const cnNo = `CN-${yyyymmdd}-${String(creditNotes.length + 1).padStart(3, "0")}`;
+      const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
+      const cnNo = await nextDocNo(supabase, {
+        prefix: "CN",
+        dateKey: yyyymmdd,
+        pad: 3,
+        fallback: () =>
+          `CN-${yyyymmdd}-${String(creditNotes.length + 1).padStart(3, "0")}`,
+      });
       const total = Number(cnModalInv.grand_total ?? 0);
       const vat = Number(cnModalInv.vat_amount ?? 0);
       const beforeVat = Number((total - vat).toFixed(2));
@@ -501,7 +508,13 @@ export function AccountingView() {
     setSavingWht(true);
     try {
       const yyyymmdd = whtDate.replace(/-/g, "");
-      const certNo = `WHT-${yyyymmdd}-${String(whtList.length + 1).padStart(3, "0")}`;
+      const certNo = await nextDocNo(supabase, {
+        prefix: "WHT",
+        dateKey: yyyymmdd,
+        pad: 3,
+        fallback: () =>
+          `WHT-${yyyymmdd}-${String(whtList.length + 1).padStart(3, "0")}`,
+      });
       const whtAmt = Number(((gross * rate) / 100).toFixed(2));
 
       const { error } = await supabase.from("wht_certificates").insert({

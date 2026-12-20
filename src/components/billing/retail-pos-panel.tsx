@@ -19,16 +19,18 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient } from "@/lib/supabase";
-import { deductStockFEFO } from "@/lib/inventory-fefo";
+import {
+  buildPaymentBreakdown,
+  checkoutPosInvoiceTx,
+} from "@/lib/enterprise-tx";
 import { useClinic } from "@/contexts/clinic-context";
-import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
+import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
 import type {
   Invoice,
   Owner,
   PaymentMethod,
   Product,
   ProductCategory,
-  VisitItem,
 } from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -352,97 +354,47 @@ export function RetailPosPanel({
 
     setSubmitting(true);
     try {
-      // Ensure we have a valid owner_id (use selected member or auto-resolve Walk-in customer)
-      let ownerIdToUse = selectedOwnerId;
-      let customerName = selectedOwner?.full_name ?? "ลูกค้าทั่วไป (หน้าร้าน)";
+      const breakdown = buildPaymentBreakdown({
+        paymentMethod,
+        paidAmount: grandTotal,
+      });
 
-      if (!ownerIdToUse) {
-        const { data: existingWalkin } = await supabase
-          .from("owners")
-          .select("id, full_name")
-          .eq("member_code", "MEM-WALKIN")
-          .maybeSingle();
+      const txRes = await checkoutPosInvoiceTx(supabase, {
+        ownerId: selectedOwnerId || null,
+        customerNameFallback: selectedOwner?.full_name ?? "ลูกค้าทั่วไป (หน้าร้าน)",
+        branchId:
+          activeBranchId === "all" ? (currentStaff.branch_id ?? null) : activeBranchId,
+        subtotal,
+        memberDiscount,
+        extraDiscount: extraDiscNum,
+        vatAmount,
+        grandTotal,
+        paymentMethod,
+        paymentBreakdown: breakdown,
+        receiptType: vatMode === "none" ? "receipt" : "tax_invoice",
+        issuedBy: currentStaff.full_name,
+        items: cart.map((c) => ({
+          product_id: c.productId,
+          item_name: c.name,
+          category: c.category,
+          quantity: c.quantity,
+          unit: c.unit,
+          unit_price: c.unitPrice,
+        })),
+      });
 
-        if (existingWalkin?.id) {
-          ownerIdToUse = existingWalkin.id;
-          customerName = existingWalkin.full_name;
-        } else {
-          const { data: createdWalkin, error: walkErr } = await supabase
-            .from("owners")
-            .insert({
-              member_code: "MEM-WALKIN",
-              full_name: "ลูกค้าทั่วไป (หน้าร้าน)",
-              phone: "000-000-0000",
-              member_tier: "standard",
-              discount_percent: 0,
-              deposit_balance: 0,
-            })
-            .select("id, full_name")
-            .single();
-          if (walkErr || !createdWalkin) {
-            throw new Error(walkErr?.message || "ไม่สามารถสร้างรหัสลูกค้าหน้าร้านได้");
-          }
-          ownerIdToUse = createdWalkin.id;
-          customerName = createdWalkin.full_name;
-        }
-      }
-
-      const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
-      const randSeq = String(Math.floor(100 + Math.random() * 899));
-      const invNo = `POS-${yyyymmdd}-${randSeq}`;
-
-      const { data: invData, error: invErr } = await supabase
-        .from("invoices")
-        .insert({
-          branch_id: activeBranchId === "all" ? null : activeBranchId,
-          invoice_no: invNo,
-          visit_id: null,
-          owner_id: ownerIdToUse,
-          subtotal,
-          member_discount: memberDiscount,
-          extra_discount: extraDiscNum,
-          vat_amount: vatAmount,
-          grand_total: grandTotal,
-          deposit_used: 0,
-          paid_amount: grandTotal,
-          payment_method: paymentMethod,
-          payment_status: "paid",
-          receipt_type: vatMode === "none" ? "receipt" : "tax_invoice",
-          issued_by: currentStaff.full_name,
-        })
-        .select()
-        .single();
-
-      if (invErr || !invData) throw new Error(invErr?.message || "บันทึกใบเสร็จไม่สำเร็จ");
-
-      // Deduct FEFO stock for all cart items
-      const syntheticItems: VisitItem[] = cart.map((c) => ({
-        id: c.productId,
-        visit_id: invData.id,
-        product_id: c.productId,
-        item_name: c.name,
-        category: c.category,
-        quantity: c.quantity,
-        unit: c.unit,
-        unit_price: c.unitPrice,
-        discount_amount: 0,
-        total_price: Number((c.unitPrice * c.quantity).toFixed(2)),
-        usage_instruction: null,
-        dosage_note: null,
-        created_at: new Date().toISOString(),
-      }));
-
-      const fefo = await deductStockFEFO(supabase, invData.id, syntheticItems);
-      if (fefo.warnings.length > 0) {
-        toast.warning(`ขายสำเร็จ (${invNo}) แต่สต็อกบางรายการไม่พอ: ${fefo.warnings[0]}`);
+      if (txRes.warnings.length > 0) {
+        toast.warning(
+          `ขายสำเร็จ (${txRes.invoice.invoice_no}) แต่สต็อกบางรายการไม่พอ: ${txRes.warnings[0]}`
+        );
       } else {
-        toast.success(`รับชำระหน้าร้าน ${invNo} เรียบร้อยแล้ว`);
+        toast.success(`รับชำระหน้าร้าน ${txRes.invoice.invoice_no} เรียบร้อยแล้ว`);
       }
 
       setLastReceipt({
-        invoice: invData as Invoice,
+        invoice: txRes.invoice,
         items: [...cart],
-        customerName,
+        customerName: txRes.customerName,
         tierLabel,
       });
       setCart([]);

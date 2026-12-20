@@ -4,9 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import { CheckCircle2, ClipboardList, PackageCheck, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { nextDocNo } from "@/lib/enterprise-tx";
 import { useClinic } from "@/contexts/clinic-context";
 import { PO_STATUS_TH } from "@/lib/labels";
-import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
+import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type { Product, PurchaseOrder, PurchaseOrderItem } from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -54,9 +55,14 @@ export function PoPanel({ lowStockProducts, onStockUpdated }: PoPanelProps) {
 
     setCreating(true);
     try {
-      const poNo = `PO-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${String(
-        orders.length + 1
-      ).padStart(3, "0")}`;
+      const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
+      const poNo = await nextDocNo(supabase, {
+        prefix: "PO",
+        dateKey: yyyymmdd,
+        pad: 3,
+        fallback: () =>
+          `PO-${yyyymmdd}-${String(orders.length + 1).padStart(3, "0")}`,
+      });
 
       const itemRows = lowStockProducts.map((p) => {
         const targetQty = Math.max(

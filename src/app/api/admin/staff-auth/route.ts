@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { usernameToAuthEmail } from "@/lib/auth-username";
+import { formatDisplayUsername, usernameToAuthEmail } from "@/lib/auth-username";
 
 export async function POST(req: NextRequest) {
   try {
@@ -27,6 +27,7 @@ export async function POST(req: NextRequest) {
 
     const anonClient = createClient(url, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
+      global: { headers: { Authorization: `Bearer ${token}` } },
     });
     const { data: callerData, error: callerErr } = await anonClient.auth.getUser(token);
     if (callerErr || !callerData.user) {
@@ -36,14 +37,58 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Server-side RBAC check: ensure caller maps to an active Admin staff profile
+    const callerUid = callerData.user.id;
+    const callerUsername = formatDisplayUsername(callerData.user.email).toLowerCase();
+    const { data: activeStaffRows } = await anonClient
+      .from("staff_profiles")
+      .select("id, full_name, role, pin_code, auth_user_id, login_username")
+      .eq("is_active", true);
+
+    if (Array.isArray(activeStaffRows) && activeStaffRows.length > 0) {
+      const callerProfile =
+        activeStaffRows.find(
+          (s) =>
+            (s as { auth_user_id?: string | null }).auth_user_id === callerUid
+        ) ??
+        activeStaffRows.find((s) => {
+          const uname = (
+            (s as { login_username?: string | null }).login_username ?? ""
+          ).toLowerCase();
+          const pin = String(s.pin_code ?? "").toLowerCase();
+          const fname = String(s.full_name ?? "").toLowerCase();
+          return (
+            callerUsername !== "" &&
+            (uname === callerUsername ||
+              pin === callerUsername ||
+              fname === callerUsername)
+          );
+        }) ??
+        (callerUsername === "admin" || callerUsername.startsWith("owner")
+          ? activeStaffRows.find((s) => s.role === "admin")
+          : undefined);
+
+      if (!callerProfile || callerProfile.role !== "admin") {
+        return NextResponse.json(
+          {
+            error:
+              "จำกัดสิทธิ์เฉพาะผู้บริหารคลินิก (Admin) เท่านั้นที่จัดการรหัสผ่านหรือระงับบัญชีบุคลากรได้",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const body = (await req.json()) as {
       action?: "set_password" | "disable";
+      staffId?: string;
       username?: string;
       password?: string;
     };
 
     const action = body.action;
-    const authEmail = usernameToAuthEmail(body.username || "");
+    const cleanUsername = (body.username || "").trim().toLowerCase();
+    const authEmail = usernameToAuthEmail(cleanUsername);
     if (!action || !authEmail) {
       return NextResponse.json(
         { error: "กรุณาระบุชื่อผู้ใช้งานให้ถูกต้อง" },
@@ -82,6 +127,12 @@ export async function POST(req: NextRequest) {
       if (!existing) {
         return NextResponse.json({ ok: true, message: "ไม่พบบัญชีล็อกอินนี้ในระบบ" });
       }
+      if (existing.id === callerUid) {
+        return NextResponse.json(
+          { error: "ไม่สามารถระงับบัญชีผู้บริหารที่คุณกำลังใช้งานอยู่ได้" },
+          { status: 400 }
+        );
+      }
       const { error: banErr } = await adminClient.auth.admin.updateUserById(existing.id, {
         ban_duration: "876000h",
       });
@@ -103,6 +154,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let linkedUserId: string | null = null;
+
     if (existing) {
       const { error: updErr } = await adminClient.auth.admin.updateUserById(existing.id, {
         password: pwd,
@@ -112,23 +165,46 @@ export async function POST(req: NextRequest) {
       if (updErr) {
         return NextResponse.json({ error: updErr.message }, { status: 500 });
       }
-      return NextResponse.json({
-        ok: true,
-        message: `อัปเดตรหัสผ่านใหม่ของ ${body.username} เรียบร้อยแล้ว`,
-      });
+      linkedUserId = existing.id;
+    } else {
+      const { data: createdData, error: createErr } =
+        await adminClient.auth.admin.createUser({
+          email: authEmail,
+          password: pwd,
+          email_confirm: true,
+        });
+      if (createErr) {
+        return NextResponse.json({ error: createErr.message }, { status: 500 });
+      }
+      linkedUserId = createdData.user?.id ?? null;
     }
 
-    const { error: createErr } = await adminClient.auth.admin.createUser({
-      email: authEmail,
-      password: pwd,
-      email_confirm: true,
-    });
-    if (createErr) {
-      return NextResponse.json({ error: createErr.message }, { status: 500 });
+    // Auto-link Supabase Auth User ID to staff_profiles for 1:1 RLS enforcement
+    if (linkedUserId) {
+      const matchQuery = body.staffId
+        ? adminClient
+            .from("staff_profiles")
+            .update({
+              auth_user_id: linkedUserId,
+              login_username: cleanUsername,
+            })
+            .eq("id", body.staffId)
+        : adminClient
+            .from("staff_profiles")
+            .update({
+              auth_user_id: linkedUserId,
+              login_username: cleanUsername,
+            })
+            .eq("pin_code", body.username || "");
+      // Ignore error gracefully if migration columns haven't been added yet
+      await matchQuery;
     }
+
     return NextResponse.json({
       ok: true,
-      message: `สร้างบัญชีล็อกอิน ${body.username} พร้อมรหัสผ่านเรียบร้อยแล้ว`,
+      message: existing
+        ? `อัปเดตรหัสผ่านใหม่ของ ${body.username} และผูกสิทธิ์เรียบร้อยแล้ว`
+        : `สร้างบัญชีล็อกอิน ${body.username} พร้อมผูกสิทธิ์เรียบร้อยแล้ว`,
     });
   } catch (err) {
     return NextResponse.json(

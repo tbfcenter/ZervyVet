@@ -209,12 +209,40 @@ class DemoQueryBuilder {
     }
 
     if (this.mode === "update") {
+      if (this.table === "audit_logs") {
+        return {
+          data: null,
+          error: { message: "ไม่อนุญาตให้แก้ไขประวัติตรวจสอบ (Audit Logs)" },
+          count: 0,
+        };
+      }
       const patch = this.payload as Record<string, unknown>;
       const updated: Record<string, unknown>[] = [];
       for (let i = 0; i < rows.length; i++) {
         if (this.filters.every((fn) => fn(rows[i]))) {
+          const oldCopy = { ...rows[i] };
           rows[i] = { ...rows[i], ...patch };
           updated.push(enrichRow(db, this.table, rows[i], this.selectCols));
+          if (
+            this.table === "invoices" &&
+            oldCopy.payment_status !== rows[i].payment_status
+          ) {
+            if (!db.audit_logs) db.audit_logs = [];
+            db.audit_logs.push({
+              id: makeId("aud"),
+              branch_id: rows[i].branch_id ?? null,
+              action: "db_void_invoice",
+              entity_type: "invoices",
+              entity_id: String(rows[i].invoice_no ?? rows[i].id),
+              performed_by: "ระบบฐานข้อมูลอัตโนมัติ (Trigger)",
+              role: "admin",
+              details: `เปลี่ยนสถานะบิล ${rows[i].invoice_no}: ${oldCopy.payment_status} -> ${rows[i].payment_status} (เหตุผล: ${rows[i].void_reason ?? "-"})`,
+              source: "db_trigger",
+              old_data: oldCopy,
+              new_data: { ...rows[i] },
+              created_at: now,
+            });
+          }
         }
       }
       saveDb();
@@ -225,6 +253,18 @@ class DemoQueryBuilder {
     }
 
     if (this.mode === "delete") {
+      if (this.table === "audit_logs" || this.table === "invoices") {
+        return {
+          data: null,
+          error: {
+            message:
+              this.table === "audit_logs"
+                ? "ไม่อนุญาตให้ลบประวัติตรวจสอบ (Audit Logs)"
+                : "ไม่อนุญาตให้ลบประวัติใบเสร็จออกจากระบบ (กรุณาใช้คำสั่งยกเลิกบิล Void แทน)",
+          },
+          count: 0,
+        };
+      }
       const kept: Record<string, unknown>[] = [];
       let removed = 0;
       for (const r of rows) {
@@ -288,10 +328,115 @@ class DemoQueryBuilder {
 
 const uploadedBlobUrls = new Map<string, string>();
 
+function computeDemoNextDocNo(
+  db: Record<string, Record<string, unknown>[]>,
+  prefix: string,
+  dateKey: string | null,
+  pad: number
+): string {
+  const cleanPrefix = prefix.trim().toUpperCase();
+  const cleanDate = dateKey ? dateKey.trim() : "";
+  const seqKey = cleanDate ? `${cleanPrefix}-${cleanDate}` : cleanPrefix;
+  if (!db.doc_sequences) db.doc_sequences = [];
+
+  let seqRow = db.doc_sequences.find((r) => r.seq_key === seqKey);
+  if (!seqRow) {
+    const regex = cleanDate
+      ? new RegExp(`^${cleanPrefix}-${cleanDate}-(\\d+)$`)
+      : new RegExp(`^${cleanPrefix}-(\\d+)$`);
+
+    const scanMax = (table: string, col: string) => {
+      let max = 0;
+      for (const r of db[table] ?? []) {
+        const m = String(r[col] ?? "").match(regex);
+        if (m) {
+          const n = Number(m[1]);
+          if (n > max) max = n;
+        }
+      }
+      return max;
+    };
+
+    let seed = 0;
+    if (cleanPrefix === "VN") seed = scanMax("visits", "visit_no");
+    else if (cleanPrefix === "INV" || cleanPrefix === "POS")
+      seed = scanMax("invoices", "invoice_no");
+    else if (cleanPrefix === "MEM") seed = scanMax("owners", "member_code");
+    else if (cleanPrefix === "HN") seed = scanMax("pets", "hn_code");
+    else if (cleanPrefix === "EST")
+      seed = scanMax("treatment_estimates", "estimate_no");
+    else if (cleanPrefix === "PO") seed = scanMax("purchase_orders", "po_no");
+    else if (cleanPrefix === "CN") seed = scanMax("tax_credit_notes", "cn_no");
+    else if (cleanPrefix === "WHT")
+      seed = scanMax("wht_certificates", "cert_no");
+
+    seqRow = {
+      seq_key: seqKey,
+      last_val: seed,
+      updated_at: new Date().toISOString(),
+    };
+    db.doc_sequences.push(seqRow);
+  }
+
+  const nextVal = Number(seqRow.last_val ?? 0) + 1;
+  seqRow.last_val = nextVal;
+  seqRow.updated_at = new Date().toISOString();
+  saveDb();
+
+  const numStr = String(nextVal).padStart(Math.max(1, pad), "0");
+  return cleanDate ? `${cleanPrefix}-${cleanDate}-${numStr}` : `${cleanPrefix}-${numStr}`;
+}
+
 export function createDemoSupabaseClient(): SupabaseClient {
   const client = {
     from(table: string) {
       return new DemoQueryBuilder(table);
+    },
+    async rpc(fnName: string, args?: Record<string, unknown>) {
+      const db = getDb();
+      if (fnName === "next_doc_no") {
+        const prefix = String(args?.p_prefix ?? "DOC");
+        const dateKey = args?.p_date_key ? String(args.p_date_key) : null;
+        const pad = Number(args?.p_pad ?? 3);
+        return {
+          data: computeDemoNextDocNo(db, prefix, dateKey, pad),
+          error: null,
+        };
+      }
+      if (fnName === "get_pet_passport") {
+        const hn = String(args?.p_hn_code ?? "");
+        const pet = (db.pets ?? []).find((p) => p.hn_code === hn);
+        if (!pet) return { data: null, error: null };
+        const owner = (db.owners ?? []).find((o) => o.id === pet.owner_id);
+        const vaccines = (db.vaccine_records ?? []).filter(
+          (v) => v.pet_id === pet.id
+        );
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const appointments =
+          pet.status === "deceased"
+            ? []
+            : (db.appointments ?? []).filter(
+                (a) =>
+                  a.pet_id === pet.id &&
+                  String(a.appointment_date ?? "") >= todayIso &&
+                  a.status !== "cancelled"
+              );
+        return {
+          data: {
+            pet: {
+              ...pet,
+              owners: { full_name: owner?.full_name ?? "-", phone: "" },
+            },
+            vaccines,
+            appointments,
+          },
+          error: null,
+        };
+      }
+      return {
+        data: null,
+        error: { message: `could not find the function public.${fnName}` },
+      };
     },
     auth: {
       async getSession() {

@@ -4,7 +4,10 @@ import { useCallback, useEffect, useState } from "react";
 import { Ban, Calculator, CheckCircle2, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
-import { restoreStockFromVoid } from "@/lib/inventory-fefo";
+import {
+  extractInvoiceChannelAmounts,
+  voidInvoiceTx,
+} from "@/lib/enterprise-tx";
 import { useClinic } from "@/contexts/clinic-context";
 import { PAYMENT_METHOD_TH, PAYMENT_STATUS_TH } from "@/lib/labels";
 import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
@@ -40,15 +43,19 @@ export function ShiftClosingPanel({
   const [reprintInvoice, setReprintInvoice] = useState<Invoice | null>(null);
 
   const paidInvoices = todayInvoices.filter((i) => i.payment_status === "paid");
-  const systemCash = paidInvoices
-    .filter((i) => i.payment_method === "cash")
-    .reduce((s, i) => s + Number(i.paid_amount), 0);
-  const systemTransfer = paidInvoices
-    .filter((i) => i.payment_method === "transfer")
-    .reduce((s, i) => s + Number(i.paid_amount), 0);
-  const systemCard = paidInvoices
-    .filter((i) => i.payment_method === "credit_card" || i.payment_method === "mixed")
-    .reduce((s, i) => s + Number(i.paid_amount), 0);
+  const channelTotals = paidInvoices.reduce(
+    (acc, inv) => {
+      const ch = extractInvoiceChannelAmounts(inv);
+      acc.cash = Number((acc.cash + ch.cash).toFixed(2));
+      acc.transfer = Number((acc.transfer + ch.transfer).toFixed(2));
+      acc.card = Number((acc.card + ch.credit_card).toFixed(2));
+      return acc;
+    },
+    { cash: 0, transfer: 0, card: 0 }
+  );
+  const systemCash = channelTotals.cash;
+  const systemTransfer = channelTotals.transfer;
+  const systemCard = channelTotals.card;
   const totalExpenses = todayExpenses.reduce((s, e) => s + Number(e.amount), 0);
 
   const actualCashNum = Number(actualCash || 0);
@@ -114,57 +121,27 @@ export function ShiftClosingPanel({
       toast.error("กรุณาระบุเหตุผลการยกเลิกบิล");
       return;
     }
+    if (!canVoidInvoice) {
+      toast.error("จำกัดสิทธิ์เฉพาะผู้บริหารคลินิกเท่านั้นที่ยกเลิกบิลได้");
+      return;
+    }
 
     try {
-      const { error } = await supabase
-        .from("invoices")
-        .update({
-          payment_status: "void",
-          void_reason: voidReason.trim(),
-        })
-        .eq("id", voidTarget.id);
-
-      if (error) throw new Error(error.message);
-
-      // คืนสต็อกยา/สินค้ากลับเข้าคลังอัตโนมัติ (รองรับทั้งบิลห้องตรวจและบิลขายหน้าร้าน POS)
-      const stockRefId = voidTarget.visit_id ?? voidTarget.id;
-      const restoredCount = await restoreStockFromVoid(
+      const { restoredCount, usedAtomicRpc } = await voidInvoiceTx(
         supabase,
-        stockRefId,
-        voidTarget.invoice_no
+        voidTarget,
+        voidReason.trim()
       );
 
-      // คืนยอดมัดจำให้เจ้าของสัตว์เลี้ยงกรณีบิลมีการหักเงินมัดจำไว้
-      if (Number(voidTarget.deposit_used ?? 0) > 0 && voidTarget.owner_id) {
-        const refundDep = Number(voidTarget.deposit_used);
-        const { data: ownRow } = await supabase
-          .from("owners")
-          .select("id, deposit_balance")
-          .eq("id", voidTarget.owner_id)
-          .maybeSingle();
-        if (ownRow) {
-          const curDep = Number((ownRow as { deposit_balance: number }).deposit_balance ?? 0);
-          await supabase
-            .from("owners")
-            .update({ deposit_balance: Number((curDep + refundDep).toFixed(2)) })
-            .eq("id", voidTarget.owner_id);
-          await supabase.from("owner_deposits").insert({
-            owner_id: voidTarget.owner_id,
-            amount: refundDep,
-            transaction_type: "deposit_in",
-            ref_invoice_id: voidTarget.id,
-            payment_method: voidTarget.payment_method,
-            note: `คืนเงินมัดจำจากการยกเลิกบิล ${voidTarget.invoice_no}`,
-          });
-        }
+      // Log app-level audit only if DB trigger RPC was not active (avoids duplicate log rows)
+      if (!usedAtomicRpc) {
+        await logAudit({
+          action: "void_invoice",
+          entityType: "invoices",
+          entityId: voidTarget.invoice_no,
+          details: `ยกเลิกบิล ${voidTarget.invoice_no} ยอด ${voidTarget.paid_amount}${restoredCount > 0 ? ` (คืนสต็อก ${restoredCount} รายการ)` : ""} เหตุผล: ${voidReason.trim()}`,
+        });
       }
-
-      await logAudit({
-        action: "void_invoice",
-        entityType: "invoices",
-        entityId: voidTarget.invoice_no,
-        details: `ยกเลิกบิล ${voidTarget.invoice_no} ยอด ${voidTarget.paid_amount}${restoredCount > 0 ? ` (คืนสต็อก ${restoredCount} รายการ)` : ""} เหตุผล: ${voidReason.trim()}`,
-      });
 
       toast.success(
         restoredCount > 0

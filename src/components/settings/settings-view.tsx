@@ -149,6 +149,7 @@ export function SettingsView() {
         },
         body: JSON.stringify({
           action,
+          staffId: pwdStaff.id,
           username: pwdStaff.pin_code,
           password: newStaffPwd.trim(),
         }),
@@ -212,6 +213,7 @@ export function SettingsView() {
 
   // Audit logs
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
 
   const lastSyncedKeyRef = useRef<string>("");
 
@@ -239,7 +241,7 @@ export function SettingsView() {
       .from("audit_logs")
       .select("*")
       .order("created_at", { ascending: false })
-      .limit(40);
+      .limit(80);
     setAuditLogs((data ?? []) as AuditLog[]);
   }, []);
 
@@ -1141,44 +1143,162 @@ export function SettingsView() {
 
       {/* TAB 4: Audit Log */}
       {tab === "audit" && (
-        <Card>
-          <CardHeader>
-            <div className="flex items-center gap-2">
-              <Shield className="h-4 w-4 text-[#0D9488]" />
-              <h2 className="text-sm font-bold text-[#042130]">
-                ประวัติการใช้งานระบบ
-              </h2>
-            </div>
-          </CardHeader>
-          <CardBody>
-            {auditLogs.length === 0 ? (
-              <p className="py-6 text-center text-sm text-[#666666]">
-                ยังไม่มีประวัติการใช้งาน
-              </p>
-            ) : (
-              <div className="divide-y divide-[#E5E5E5] text-xs">
-                {auditLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="flex flex-wrap items-center justify-between gap-2 py-2.5"
-                  >
-                    <div>
-                      <Badge tone="neutral" className="mr-2">
-                        {log.action}
-                      </Badge>
-                      <span className="font-semibold text-[#042130]">
-                        {log.details || log.entity_type}
-                      </span>
-                    </div>
-                    <span className="text-[#666666]">
-                      {log.performed_by} · {formatThaiDate(log.created_at)}
-                    </span>
-                  </div>
-                ))}
+        <div className="space-y-4">
+          <div className="rounded-xl border border-[#99F6E4] bg-[#F0FDFA] px-4 py-3 text-xs text-[#042130]">
+            <p className="font-bold text-[#0F766E]">
+              เกราะตรวจสอบและป้องกันทุจริตระดับฐานข้อมูล (Immutable Anti-Fraud Audit)
+            </p>
+            <p className="mt-0.5 text-[#535862]">
+              ทุกรายการออกบิล ยกเลิกบิล ปิดกะ แก้ไขราคาทุน/ราคาขาย ปรับสต็อก และแก้ส่วนลดสมาชิก จะถูกบันทึกอัตโนมัติพร้อมล็อกห้ามลบหรือแก้ไขย้อนหลัง (รันไฟล์{" "}
+              <code className="rounded bg-white px-1.5 py-0.5 font-semibold text-[#0F766E]">
+                supabase/migration_phase1_enterprise_security.sql
+              </code>{" "}
+              ใน Supabase SQL Editor เพื่อเปิดใช้งานเต็มรูปแบบ)
+            </p>
+          </div>
+
+          <Card>
+            <CardHeader>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Shield className="h-4 w-4 text-[#0D9488]" />
+                  <h2 className="text-sm font-bold text-[#042130]">
+                    ประวัติการใช้งานและตรวจสอบย้อนหลัง ({auditLogs.length})
+                  </h2>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void loadAudits()}
+                >
+                  รีเฟรช
+                </Button>
               </div>
-            )}
-          </CardBody>
-        </Card>
+            </CardHeader>
+            <CardBody>
+              {auditLogs.length === 0 ? (
+                <p className="py-6 text-center text-sm text-[#666666]">
+                  ยังไม่มีประวัติการใช้งาน
+                </p>
+              ) : (
+                <div className="divide-y divide-[#E5E5E5] text-xs">
+                  {auditLogs.map((log) => {
+                    const isDbTrigger =
+                      log.source === "db_trigger" || log.action.startsWith("db_");
+                    const hasDiff = Boolean(log.old_data || log.new_data);
+                    const isExpanded = expandedAuditId === log.id;
+
+                    // Compute changed fields when both old_data and new_data exist
+                    const changedKeys =
+                      log.old_data && log.new_data
+                        ? Array.from(
+                            new Set([
+                              ...Object.keys(log.old_data),
+                              ...Object.keys(log.new_data),
+                            ])
+                          ).filter(
+                            (k) =>
+                              k !== "updated_at" &&
+                              JSON.stringify(log.old_data?.[k]) !==
+                                JSON.stringify(log.new_data?.[k])
+                          )
+                        : [];
+
+                    return (
+                      <div key={log.id} className="py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge tone={isDbTrigger ? "brand" : "neutral"}>
+                              {isDbTrigger ? "DB Trigger · ล็อกห้ามลบ" : "App Log"}
+                            </Badge>
+                            <Badge
+                              tone={
+                                log.action.includes("void") ||
+                                log.action.includes("delete")
+                                  ? "danger"
+                                  : "neutral"
+                              }
+                            >
+                              {log.action}
+                            </Badge>
+                            <span className="font-semibold text-[#042130]">
+                              {log.details || log.entity_type}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2 text-[#666666]">
+                            <span>
+                              <strong className="text-[#042130]">
+                                {log.performed_by}
+                              </strong>
+                              {log.role
+                                ? ` (${ROLE_LABEL[log.role as StaffRole] ?? log.role})`
+                                : ""}{" "}
+                              · {formatThaiDate(log.created_at)}
+                            </span>
+                            {hasDiff && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedAuditId(isExpanded ? null : log.id)
+                                }
+                                className="rounded-full border border-[#CCCCCC] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#0F766E] hover:border-[#0D9488]"
+                              >
+                                {isExpanded ? "ซ่อนข้อมูล" : "ดูค่าเดิม-ใหม่"}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {isExpanded && hasDiff && (
+                          <div className="mt-2.5 rounded-xl border border-[#E5E5E5] bg-[#F6F9FA] p-3">
+                            {changedKeys.length > 0 ? (
+                              <div className="space-y-1.5">
+                                <p className="text-[11px] font-bold text-[#042130]">
+                                  ฟิลด์ที่มีการเปลี่ยนแปลง ({changedKeys.length} รายการ):
+                                </p>
+                                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                                  {changedKeys.map((k) => (
+                                    <div
+                                      key={k}
+                                      className="rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1.5"
+                                    >
+                                      <span className="font-mono text-[11px] font-bold text-[#042130]">
+                                        {k}
+                                      </span>
+                                      <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                                        <span className="rounded bg-red-50 px-1.5 py-0.5 text-red-700 line-through">
+                                          {JSON.stringify(log.old_data?.[k] ?? null)}
+                                        </span>
+                                        <span className="text-[#666666]">→</span>
+                                        <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-[#0F766E]">
+                                          {JSON.stringify(log.new_data?.[k] ?? null)}
+                                        </span>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            ) : (
+                              <pre className="max-h-48 overflow-auto font-mono text-[11px] text-[#042130]">
+                                {JSON.stringify(
+                                  log.new_data ?? log.old_data,
+                                  null,
+                                  2
+                                )}
+                              </pre>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </CardBody>
+          </Card>
+        </div>
       )}
 
       {/* Modal: Edit Branch */}

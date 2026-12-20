@@ -145,23 +145,27 @@ export function InventoryView() {
 
     setSavingEditProd(true);
     try {
+      const patch: Record<string, unknown> = {
+        sku: editSku.trim(),
+        barcode: editBarcode.trim() || null,
+        name: editName.trim(),
+        category: editCategory,
+        base_unit: editBaseUnit.trim() || "ชิ้น",
+        pack_unit: editPackUnit.trim() || null,
+        conversion_rate: Math.max(1, Number(editConvRate) || 1),
+        sell_price: Math.max(0, Number(editSellPrice) || 0),
+        reorder_point: Math.max(0, Number(editReorderPoint) || 0),
+        is_track_stock: editTrackStock,
+        default_usage_instruction: editUsageInst.trim() || null,
+        updated_at: new Date().toISOString(),
+      };
+      if (canSeeCostAndProfit) {
+        patch.cost_price = Math.max(0, Number(editCostPrice) || 0);
+      }
+
       const { error } = await supabase
         .from("products")
-        .update({
-          sku: editSku.trim(),
-          barcode: editBarcode.trim() || null,
-          name: editName.trim(),
-          category: editCategory,
-          base_unit: editBaseUnit.trim() || "ชิ้น",
-          pack_unit: editPackUnit.trim() || null,
-          conversion_rate: Math.max(1, Number(editConvRate) || 1),
-          cost_price: Math.max(0, Number(editCostPrice) || 0),
-          sell_price: Math.max(0, Number(editSellPrice) || 0),
-          reorder_point: Math.max(0, Number(editReorderPoint) || 0),
-          is_track_stock: editTrackStock,
-          default_usage_instruction: editUsageInst.trim() || null,
-          updated_at: new Date().toISOString(),
-        })
+        .update(patch)
         .eq("id", editTarget.id);
 
       if (error) throw new Error(error.message);
@@ -177,6 +181,10 @@ export function InventoryView() {
   }
 
   async function handleDeleteProduct() {
+    if (!canSeeCostAndProfit) {
+      toast.error("เฉพาะผู้บริหารคลินิก (Admin) เท่านั้นที่ลบรายการสินค้าได้");
+      return;
+    }
     const supabase = getSupabaseClient();
     if (!supabase || !deleteProdTarget) return;
 
@@ -598,15 +606,17 @@ export function InventoryView() {
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </Button>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                aria-label={`ลบ ${p.name}`}
-                                onClick={() => setDeleteProdTarget(p)}
-                              >
-                                <Trash2 className="h-3.5 w-3.5 text-red-600" />
-                              </Button>
+                              {canSeeCostAndProfit && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  aria-label={`ลบ ${p.name}`}
+                                  onClick={() => setDeleteProdTarget(p)}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                                </Button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1078,17 +1088,23 @@ export function InventoryView() {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">ต้นทุน/หน่วย</label>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={costPrice}
-                    onChange={(e) => setCostPrice(e.target.value)}
-                  />
-                </div>
+              <div
+                className={`grid gap-3 ${
+                  canSeeCostAndProfit ? "grid-cols-3" : "grid-cols-2"
+                }`}
+              >
+                {canSeeCostAndProfit && (
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">ต้นทุน/หน่วย</label>
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={costPrice}
+                      onChange={(e) => setCostPrice(e.target.value)}
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="mb-1 block text-xs font-semibold">ราคาขาย/หน่วย</label>
                   <Input

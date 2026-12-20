@@ -182,23 +182,30 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
             ? window.localStorage.getItem("vetclinic_staff_id")
             : null;
         const { data: sessionData } = await supabase.auth.getSession();
+        const sessionUid = sessionData.session?.user?.id ?? null;
         const loginEmail = sessionData.session?.user?.email ?? "";
         const loginUser = formatDisplayUsername(loginEmail).toLowerCase();
 
-        // Priority on real auth: 1) logged-in username/role match, 2) saved staff selection, 3) first staff
-        const exactMatch = loginUser
-          ? list.find((s) => {
-              const name = (s.full_name ?? "").toLowerCase();
-              const pin = (s.pin_code ?? "").toLowerCase();
-              return (
-                name === loginUser ||
-                name.includes(loginUser) ||
-                pin === loginUser
-              );
-            })
+        // Priority on real auth: 0) linked auth_user_id, 1) logged-in username/role match, 2) saved staff selection (Demo only), 3) least-privileged fallback
+        const uidMatch = sessionUid
+          ? list.find((s) => s.auth_user_id && s.auth_user_id === sessionUid)
           : undefined;
+        const exactMatch =
+          !uidMatch && loginUser
+            ? list.find((s) => {
+                const uname = (s.login_username ?? "").toLowerCase();
+                const name = (s.full_name ?? "").toLowerCase();
+                const pin = (s.pin_code ?? "").toLowerCase();
+                return (
+                  uname === loginUser ||
+                  name === loginUser ||
+                  name.includes(loginUser) ||
+                  pin === loginUser
+                );
+              })
+            : undefined;
         const rolePrefixMatch =
-          !exactMatch && loginUser
+          !uidMatch && !exactMatch && loginUser
             ? list.find((s) => {
                 if (loginUser === "admin" || loginUser.startsWith("owner")) {
                   return s.role === "admin";
@@ -219,9 +226,11 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
                 return false;
               })
             : undefined;
-        const authMatch = exactMatch ?? rolePrefixMatch;
-        const found =
-          authMatch ?? list.find((s) => s.id === savedStaffId) ?? list[0];
+        const authMatch = uidMatch ?? exactMatch ?? rolePrefixMatch;
+        const savedCandidate = !realDb
+          ? list.find((s) => s.id === savedStaffId)
+          : undefined;
+        const found = authMatch ?? savedCandidate ?? list[0];
         setCurrentStaff(found);
       }
     }

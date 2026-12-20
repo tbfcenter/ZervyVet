@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient } from "@/lib/supabase";
+import { nextDocNo } from "@/lib/enterprise-tx";
+import { getBangkokTodayIso } from "@/lib/utils";
 import type { Owner, Pet, Product } from "@/types/database";
 import { Badge } from "@/components/ui/badge";
 
@@ -91,15 +93,12 @@ export function GlobalSearchModal({ open, onClose }: GlobalSearchModalProps) {
     if (!supabase) return;
     setSendingPetId(pet.id);
     try {
-      const today = new Date();
-      const yyyymmdd = today.toISOString().slice(0, 10).replace(/-/g, "");
-      const startOfDay = `${today.toISOString().slice(0, 10)}T00:00:00.000Z`;
-      const { count } = await supabase
-        .from("visits")
-        .select("id", { count: "exact", head: true })
-        .gte("created_at", startOfDay);
-
-      const visitNo = `VN-${yyyymmdd}-${String((count ?? 0) + 1).padStart(3, "0")}`;
+      const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
+      const visitNo = await nextDocNo(supabase, {
+        prefix: "VN",
+        dateKey: yyyymmdd,
+        pad: 3,
+      });
       const { error } = await supabase.from("visits").insert({
         visit_no: visitNo,
         pet_id: pet.id,

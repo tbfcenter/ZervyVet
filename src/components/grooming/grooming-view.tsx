@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { nextDocNo } from "@/lib/enterprise-tx";
 import { sendLineNotification } from "@/lib/line-client";
 import { useClinic } from "@/contexts/clinic-context";
 import { formatCurrencyTHB, getBangkokStartOfDayIso, getBangkokTodayIso } from "@/lib/utils";
@@ -186,14 +187,11 @@ export function GroomingView() {
 
     try {
       const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
-      const startOfDay = getBangkokStartOfDayIso();
-
-      const { count } = await supabase
-        .from("visits")
-        .select("id", { count: "exact", head: true })
-        .gte("created_at", startOfDay);
-
-      const visitNo = `VN-${yyyymmdd}-${String((count ?? 0) + 1).padStart(3, "0")}`;
+      const visitNo = await nextDocNo(supabase, {
+        prefix: "VN",
+        dateKey: yyyymmdd,
+        pad: 3,
+      });
 
       const { data: visit, error: vErr } = await supabase
         .from("visits")

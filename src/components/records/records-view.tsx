@@ -21,6 +21,7 @@ import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { nextDocNo } from "@/lib/enterprise-tx";
 import { useClinic } from "@/contexts/clinic-context";
 import { GENDER_SYMBOL, MEMBER_TIER_TH } from "@/lib/labels";
 import {
@@ -260,10 +261,15 @@ export function RecordsView() {
         if (err) throw new Error(err.message);
         toast.success("อัปเดตข้อมูลเจ้าของแล้ว");
       } else {
-        const memberCode = generateNextCode(
-          "MEM",
-          owners.map((o) => o.member_code)
-        );
+        const memberCode = await nextDocNo(supabase, {
+          prefix: "MEM",
+          pad: 4,
+          fallback: () =>
+            generateNextCode(
+              "MEM",
+              owners.map((o) => o.member_code)
+            ),
+        });
         const { data, error: err } = await supabase
           .from("owners")
           .insert({
@@ -381,10 +387,15 @@ export function RecordsView() {
           toast.success("อัปเดตข้อมูลสัตว์เลี้ยงแล้ว");
         }
       } else {
-        const hnCode = generateNextCode(
-          "HN",
-          pets.map((p) => p.hn_code)
-        );
+        const hnCode = await nextDocNo(supabase, {
+          prefix: "HN",
+          pad: 4,
+          fallback: () =>
+            generateNextCode(
+              "HN",
+              pets.map((p) => p.hn_code)
+            ),
+        });
         const { error: err } = await supabase.from("pets").insert({
           ...payload,
           owner_id: selectedOwner.id,
@@ -416,16 +427,11 @@ export function RecordsView() {
     setSendingOpdPetId(pet.id);
     try {
       const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
-      const startOfDay = getBangkokStartOfDayIso();
-
-      const { count, error: countErr } = await supabase
-        .from("visits")
-        .select("id", { count: "exact", head: true })
-        .gte("created_at", startOfDay);
-
-      if (countErr) throw new Error(countErr.message);
-
-      const visitNo = `VN-${yyyymmdd}-${String((count ?? 0) + 1).padStart(3, "0")}`;
+      const visitNo = await nextDocNo(supabase, {
+        prefix: "VN",
+        dateKey: yyyymmdd,
+        pad: 3,
+      });
       const targetBranchId =
         activeBranchId === "all" ? (currentStaff.branch_id ?? null) : activeBranchId;
 

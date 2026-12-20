@@ -12,7 +12,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
-import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
+import { nextDocNo } from "@/lib/enterprise-tx";
+import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type { BoardingStay, Cage, CageZone, Owner, Pet } from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -150,14 +151,12 @@ export function BoardingView() {
       const nights = calcNights(stay.check_in_at, now);
       const total = Number((nights * Number(stay.daily_rate)).toFixed(2));
 
-      const yyyymmdd = now.toISOString().slice(0, 10).replace(/-/g, "");
-      const startOfDay = `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
-      const { count } = await supabase
-        .from("visits")
-        .select("id", { count: "exact", head: true })
-        .gte("created_at", startOfDay);
-
-      const visitNo = `VN-${yyyymmdd}-${String((count ?? 0) + 1).padStart(3, "0")}`;
+      const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
+      const visitNo = await nextDocNo(supabase, {
+        prefix: "VN",
+        dateKey: yyyymmdd,
+        pad: 3,
+      });
 
       const { data: visit, error: vErr } = await supabase
         .from("visits")

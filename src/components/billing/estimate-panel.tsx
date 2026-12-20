@@ -10,8 +10,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { nextDocNo } from "@/lib/enterprise-tx";
 import { ESTIMATE_STATUS_TH } from "@/lib/labels";
-import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
+import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type {
   EstimateLineItem,
   Owner,
@@ -106,9 +107,14 @@ export function EstimatePanel({ onConvertedToBilling }: EstimatePanelProps) {
 
     setSaving(true);
     try {
-      const estNo = `EST-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${String(
-        estimates.length + 1
-      ).padStart(3, "0")}`;
+      const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
+      const estNo = await nextDocNo(supabase, {
+        prefix: "EST",
+        dateKey: yyyymmdd,
+        pad: 3,
+        fallback: () =>
+          `EST-${yyyymmdd}-${String(estimates.length + 1).padStart(3, "0")}`,
+      });
 
       const { error } = await supabase.from("treatment_estimates").insert({
         estimate_no: estNo,
@@ -149,15 +155,12 @@ export function EstimatePanel({ onConvertedToBilling }: EstimatePanelProps) {
     if (!supabase) return;
 
     try {
-      const today = new Date();
-      const yyyymmdd = today.toISOString().slice(0, 10).replace(/-/g, "");
-      const startOfDay = `${today.toISOString().slice(0, 10)}T00:00:00.000Z`;
-      const { count } = await supabase
-        .from("visits")
-        .select("id", { count: "exact", head: true })
-        .gte("created_at", startOfDay);
-
-      const visitNo = `VN-${yyyymmdd}-${String((count ?? 0) + 1).padStart(3, "0")}`;
+      const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
+      const visitNo = await nextDocNo(supabase, {
+        prefix: "VN",
+        dateKey: yyyymmdd,
+        pad: 3,
+      });
       const { data: visit, error: vErr } = await supabase
         .from("visits")
         .insert({

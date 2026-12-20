@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { nextDocNo } from "@/lib/enterprise-tx";
 import { sendLineNotification } from "@/lib/line-client";
 import { useClinic } from "@/contexts/clinic-context";
 import { formatThaiDate, getBangkokStartOfDayIso, getBangkokTodayIso } from "@/lib/utils";
@@ -314,7 +315,7 @@ export function AppointmentsView() {
       if (existOwner?.id) {
         ownerId = existOwner.id;
       } else {
-        const memCode = `MEM-${String(Date.now()).slice(-4)}`;
+        const memCode = await nextDocNo(supabase, { prefix: "MEM", pad: 4 });
         const { data: newOwner, error: oErr } = await supabase
           .from("owners")
           .insert({
@@ -344,7 +345,7 @@ export function AppointmentsView() {
       if (existPet?.id) {
         petIdToUse = existPet.id;
       } else {
-        const hnCode = `HN-${String(Date.now()).slice(-4)}`;
+        const hnCode = await nextDocNo(supabase, { prefix: "HN", pad: 4 });
         const { data: newPet, error: pErr } = await supabase
           .from("pets")
           .insert({
@@ -514,12 +515,11 @@ export function AppointmentsView() {
         });
         toast.success(`ส่งเข้าคิวอาบน้ำ-ตัดขน (${queueNo}) แล้ว`);
       } else {
-        const { count } = await supabase
-          .from("visits")
-          .select("id", { count: "exact", head: true })
-          .gte("created_at", startOfDay);
-
-        const visitNo = `VN-${yyyymmdd}-${String((count ?? 0) + 1).padStart(3, "0")}`;
+        const visitNo = await nextDocNo(supabase, {
+          prefix: "VN",
+          dateKey: yyyymmdd,
+          pad: 3,
+        });
         await supabase.from("visits").insert({
           branch_id: targetBranchId,
           visit_no: visitNo,

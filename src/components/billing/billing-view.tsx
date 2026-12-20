@@ -14,7 +14,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
-import { deductStockFEFO } from "@/lib/inventory-fefo";
+import {
+  buildPaymentBreakdown,
+  checkoutVisitInvoiceTx,
+} from "@/lib/enterprise-tx";
 import { useClinic } from "@/contexts/clinic-context";
 import { formatCurrencyTHB, formatThaiDate, getBangkokStartOfDayIso, getBangkokTodayIso } from "@/lib/utils";
 import type {
@@ -199,69 +202,46 @@ export function BillingView() {
 
     setSubmitting(true);
     try {
-      const yyyymmdd = getBangkokTodayIso().replace(/-/g, "");
-      const invNo = `INV-${yyyymmdd}-${String(todayInvoices.length + 1).padStart(3, "0")}`;
+      const breakdown = buildPaymentBreakdown({
+        paymentMethod,
+        paidAmount: netPayable,
+        splitCash: splitCashNum,
+        splitSecondMethod,
+      });
 
-      const { data: invData, error: invErr } = await supabase
-        .from("invoices")
-        .insert({
-          branch_id: activeBranchId === "all" ? null : activeBranchId,
-          invoice_no: invNo,
-          visit_id: selectedVisit.id,
-          owner_id: selectedVisit.owner_id,
-          subtotal,
-          member_discount: memberDiscount,
-          extra_discount: extraDiscNum,
-          vat_amount: vatAmount,
-          grand_total: grandTotal,
-          deposit_used: depositUsed,
-          paid_amount: netPayable,
-          payment_method: paymentMethod,
-          payment_status: "paid",
-          receipt_type: vatMode === "none" ? "receipt" : "tax_invoice",
-          issued_by: currentStaff.full_name,
-        })
-        .select()
-        .single();
+      const txRes = await checkoutVisitInvoiceTx(supabase, {
+        visitId: selectedVisit.id,
+        ownerId: selectedVisit.owner_id,
+        ownerDepositBalance: Number(selectedVisit.owners?.deposit_balance ?? 0),
+        branchId:
+          activeBranchId === "all"
+            ? (selectedVisit.branch_id ?? currentStaff.branch_id ?? null)
+            : activeBranchId,
+        subtotal,
+        memberDiscount,
+        extraDiscount: extraDiscNum,
+        vatAmount,
+        grandTotal,
+        depositUsed,
+        paidAmount: netPayable,
+        paymentMethod,
+        paymentBreakdown: breakdown,
+        receiptType: vatMode === "none" ? "receipt" : "tax_invoice",
+        issuedBy: currentStaff.full_name,
+        items: visitItems,
+        fallbackSeqHint: todayInvoices.length,
+      });
 
-      if (invErr) throw new Error(invErr.message);
-
-      // Update visit status -> billed
-      await supabase
-        .from("visits")
-        .update({ status: "billed", updated_at: new Date().toISOString() })
-        .eq("id", selectedVisit.id);
-
-      // Deduct deposit if used
-      if (depositUsed > 0 && selectedVisit.owners) {
-        const nextDeposit = Number(
-          (Number(selectedVisit.owners.deposit_balance) - depositUsed).toFixed(2)
+      if (txRes.warnings.length > 0) {
+        toast.warning(
+          `ปิดบิลสำเร็จ (${txRes.invoice.invoice_no}) แต่สต็อกบางรายการไม่พอ: ${txRes.warnings[0]}`
         );
-        await supabase
-          .from("owners")
-          .update({ deposit_balance: Math.max(0, nextDeposit) })
-          .eq("id", selectedVisit.owner_id);
-
-        await supabase.from("owner_deposits").insert({
-          owner_id: selectedVisit.owner_id,
-          amount: -depositUsed,
-          transaction_type: "deposit_use",
-          ref_invoice_id: invData.id,
-          payment_method: paymentMethod,
-          note: `หักมัดจำใบเสร็จ ${invNo}`,
-        });
-      }
-
-      // Deduct stock FEFO (Q3=A: warn if short, never block checkout)
-      const fefo = await deductStockFEFO(supabase, selectedVisit.id, visitItems);
-      if (fefo.warnings.length > 0) {
-        toast.warning(`ปิดบิลสำเร็จ แต่สต็อกบางรายการไม่พอ: ${fefo.warnings[0]}`);
       } else {
-        toast.success(`รับชำระเงิน ${invNo} เรียบร้อย`);
+        toast.success(`รับชำระเงิน ${txRes.invoice.invoice_no} เรียบร้อย`);
       }
 
       setLastInvoice({
-        invoice: invData as Invoice,
+        invoice: txRes.invoice,
         items: visitItems,
         ownerName: selectedVisit.owners?.full_name ?? "-",
         petName: selectedVisit.pets?.name ?? "-",

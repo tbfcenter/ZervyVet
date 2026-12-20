@@ -87,6 +87,8 @@ export interface ClinicSettings {
 export interface StaffProfile {
   id: string;
   branch_id: string | null;
+  auth_user_id?: string | null;
+  login_username?: string | null;
   full_name: string;
   role: StaffRole;
   pin_code: string;
@@ -233,6 +235,12 @@ export interface VisitItem {
   created_at: string;
 }
 
+export interface PaymentBreakdown {
+  cash: number;
+  transfer: number;
+  credit_card: number;
+}
+
 export interface Invoice {
   id: string;
   branch_id?: string | null;
@@ -247,6 +255,7 @@ export interface Invoice {
   deposit_used: number;
   paid_amount: number;
   payment_method: PaymentMethod;
+  payment_breakdown?: PaymentBreakdown | null;
   payment_status: PaymentStatus;
   receipt_type: string;
   void_reason?: string | null;
@@ -529,6 +538,10 @@ export interface AuditLog {
   performed_by: string;
   role: string | null;
   details: string | null;
+  auth_uid?: string | null;
+  source?: "app" | "db_trigger" | string;
+  old_data?: Record<string, unknown> | null;
+  new_data?: Record<string, unknown> | null;
   created_at: string;
 }
 
