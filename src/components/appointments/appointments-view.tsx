@@ -158,42 +158,43 @@ export function AppointmentsView() {
 
     // Supabase Realtime subscription for instant online booking & appointment sync
     const supabase = getSupabaseClient();
-    const channel = supabase
-      ? supabase
-          .channel("zervy-appointments-live")
-          .on(
-            "postgres_changes",
-            { event: "INSERT", schema: "public", table: "online_bookings" },
-            () => {
-              void loadData(true);
-              void refreshQueueCounts();
-              toast.info("มีคำขอจองคิวออนไลน์ใหม่เข้ามา");
-            }
-          )
-          .on(
-            "postgres_changes",
-            { event: "*", schema: "public", table: "online_bookings" },
-            () => {
-              void loadData(true);
-              void refreshQueueCounts();
-            }
-          )
-          .on(
-            "postgres_changes",
-            { event: "*", schema: "public", table: "appointments" },
-            () => {
-              void loadData(true);
-              void refreshQueueCounts();
-            }
-          )
-          .subscribe()
-      : null;
+    const channel =
+      supabase && typeof supabase.channel === "function"
+        ? supabase
+            .channel("zervy-appointments-live")
+            .on(
+              "postgres_changes",
+              { event: "INSERT", schema: "public", table: "online_bookings" },
+              () => {
+                void loadData(true);
+                void refreshQueueCounts();
+                toast.info("มีคำขอจองคิวออนไลน์ใหม่เข้ามา");
+              }
+            )
+            .on(
+              "postgres_changes",
+              { event: "*", schema: "public", table: "online_bookings" },
+              () => {
+                void loadData(true);
+                void refreshQueueCounts();
+              }
+            )
+            .on(
+              "postgres_changes",
+              { event: "*", schema: "public", table: "appointments" },
+              () => {
+                void loadData(true);
+                void refreshQueueCounts();
+              }
+            )
+            .subscribe()
+        : null;
 
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", onVisibleOrFocus);
       document.removeEventListener("visibilitychange", onVisibleOrFocus);
-      if (channel && supabase) {
+      if (channel && supabase && typeof supabase.removeChannel === "function") {
         void supabase.removeChannel(channel);
       }
     };

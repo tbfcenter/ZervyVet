@@ -8,9 +8,20 @@ export async function sendLineNotification(params: {
   refId?: string;
 }): Promise<{ ok: boolean; status: "sent" | "simulated" | "failed"; note?: string }> {
   try {
+    const supabase = getSupabaseClient();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (supabase?.auth && typeof supabase.auth.getSession === "function") {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = (sessionData?.session as { access_token?: string } | null)
+        ?.access_token;
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
+      }
+    }
+
     const res = await fetch("/api/notify/line", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({
         lineUserId: params.lineUserId ?? undefined,
         recipientLabel: params.recipientLabel,
@@ -24,7 +35,6 @@ export async function sendLineNotification(params: {
       error?: string;
     };
 
-    const supabase = getSupabaseClient();
     if (supabase) {
       await supabase.from("notification_logs").insert({
         channel: "line",

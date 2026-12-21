@@ -9,6 +9,7 @@ import {
   Calendar,
   Camera,
   Clock,
+  Copy,
   Database,
   FileSignature,
   FileText,
@@ -18,6 +19,7 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Send,
   Sparkles,
   Stethoscope,
   Thermometer,
@@ -39,6 +41,8 @@ import {
 } from "@/lib/use-offline-draft";
 import { useClinic } from "@/contexts/clinic-context";
 import { getMetricRangeForSpecies } from "@/lib/lab-reference";
+import { buildHomeCareSummary } from "@/lib/home-care";
+import { sendLineNotification } from "@/lib/line-client";
 import { GENDER_SYMBOL } from "@/lib/labels";
 import { formatThaiDate, getBangkokStartOfDayIso } from "@/lib/utils";
 import type {
@@ -73,8 +77,9 @@ interface VisitWithRelations extends Visit {
     | "allergies"
     | "photo_url"
     | "weight_kg"
+    | "passport_token"
   > | null;
-  owners?: Pick<Owner, "id" | "member_code" | "full_name" | "phone"> | null;
+  owners?: Pick<Owner, "id" | "member_code" | "full_name" | "phone" | "line_user_id"> | null;
 }
 
 function formatPetAge(dob?: string | null): string | null {
@@ -157,18 +162,9 @@ const QUICK_SOAP_TEMPLATES = [
   },
 ];
 
-const LAB_RANGES: Record<string, { min: number; max: number; unit: string }> = {
-  WBC: { min: 5.5, max: 17.0, unit: "10^3/µL" },
-  HCT: { min: 35, max: 55, unit: "%" },
-  PLT: { min: 175, max: 500, unit: "10^3/µL" },
-  BUN: { min: 7, max: 27, unit: "mg/dL" },
-  CREA: { min: 0.5, max: 1.8, unit: "mg/dL" },
-  ALT: { min: 10, max: 125, unit: "U/L" },
-};
-
 export function OpdView() {
   const configured = isSupabaseConfigured();
-  const { currentStaff, activeBranchId, refreshQueueCounts } = useClinic();
+  const { currentStaff, activeBranchId, refreshQueueCounts, settings } = useClinic();
   const examSectionRef = useRef<HTMLDivElement | null>(null);
   const [queue, setQueue] = useState<VisitWithRelations[]>([]);
   const [queueFilter, setQueueFilter] = useState<"active" | "done">("active");
@@ -184,6 +180,10 @@ export function OpdView() {
   const [admitting, setAdmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
+  const [homeCareOpen, setHomeCareOpen] = useState(false);
+  const [homeCareText, setHomeCareText] = useState("");
+  const [homeCareLoading, setHomeCareLoading] = useState(false);
+  const [sendingHomeCare, setSendingHomeCare] = useState(false);
   const [opdTab, setOpdTab] = useState<"exam" | "rx" | "vaccine" | "lab" | "history">("exam");
   const [error, setError] = useState<string | null>(null);
 
@@ -226,8 +226,8 @@ export function OpdView() {
         .select(
           `
           *,
-          pets:pet_id (id, hn_code, name, species, breed, gender, is_neutered, dob, allergies, photo_url, weight_kg),
-          owners:owner_id (id, member_code, full_name, phone)
+          pets:pet_id (id, hn_code, name, species, breed, gender, is_neutered, dob, allergies, photo_url, weight_kg, passport_token),
+          owners:owner_id (id, member_code, full_name, phone, line_user_id)
         `
         )
         .gte("created_at", startOfDay)
@@ -640,6 +640,78 @@ export function OpdView() {
     }
   }
 
+  async function handleOpenHomeCare() {
+    if (!selectedVisit) return;
+    setHomeCareOpen(true);
+    setHomeCareLoading(true);
+    try {
+      const supabase = getSupabaseClient();
+      let items: VisitItem[] = [];
+      if (supabase) {
+        const { data } = await supabase
+          .from("visit_items")
+          .select("*")
+          .eq("visit_id", selectedVisit.id)
+          .order("created_at", { ascending: true });
+        items = (data ?? []) as VisitItem[];
+      }
+      const hn = selectedVisit.pets?.hn_code ?? "";
+      const token = selectedVisit.pets?.passport_token;
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const portalUrl =
+        origin && hn
+          ? `${origin}/portal/${encodeURIComponent(hn)}${token ? `?k=${encodeURIComponent(token)}` : ""}`
+          : null;
+      const summary = buildHomeCareSummary({
+        clinicName: settings.clinic_name || "Zervy Vet",
+        petName: selectedVisit.pets?.name ?? "-",
+        hnCode: hn || "-",
+        visitNo: selectedVisit.visit_no,
+        diagnosis: diagnosis || selectedVisit.diagnosis,
+        plan: plan || selectedVisit.plan,
+        nextVisitDateLabel: nextVisitDate ? formatThaiDate(nextVisitDate) : null,
+        items: items.map((it) => ({
+          item_name: it.item_name,
+          quantity: Number(it.quantity ?? 1),
+          unit: it.unit || "",
+          usage_instruction: it.usage_instruction,
+        })),
+        portalUrl,
+      });
+      setHomeCareText(summary);
+    } catch {
+      toast.error("ไม่สามารถเตรียมใบคำแนะนำได้");
+    } finally {
+      setHomeCareLoading(false);
+    }
+  }
+
+  async function handleSendHomeCareLine() {
+    if (!selectedVisit || !homeCareText.trim()) return;
+    setSendingHomeCare(true);
+    try {
+      const res = await sendLineNotification({
+        lineUserId: selectedVisit.owners?.line_user_id ?? null,
+        recipientLabel: `${selectedVisit.owners?.full_name ?? "เจ้าของ"} (${selectedVisit.pets?.name ?? "-"})`,
+        message: homeCareText.trim(),
+        refType: "home_care",
+        refId: selectedVisit.id,
+      });
+      if (res.ok) {
+        toast.success(
+          res.status === "sent"
+            ? "ส่งคำแนะนำกลับบ้านเข้า LINE เจ้าของแล้ว"
+            : "บันทึกจำลองการส่ง LINE แล้ว (ยังไม่ได้ตั้งค่า LINE Token)"
+        );
+        setHomeCareOpen(false);
+      } else {
+        toast.error(res.note || "ส่ง LINE ไม่สำเร็จ");
+      }
+    } finally {
+      setSendingHomeCare(false);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-[1253px] space-y-5">
       {/* Top Bar */}
@@ -864,6 +936,15 @@ export function OpdView() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleOpenHomeCare()}
+                    >
+                      <Send className="h-3.5 w-3.5 text-[#0D9488]" />
+                      คำแนะนำกลับบ้าน
+                    </Button>
                     <Button
                       type="button"
                       variant="outline"
@@ -1251,6 +1332,7 @@ export function OpdView() {
                 }
                 petAllergies={selectedVisit.pets?.allergies ?? null}
                 ownerName={selectedVisit.owners?.full_name ?? "-"}
+                passportToken={selectedVisit.pets?.passport_token ?? null}
                 onSentToBilling={async () => {
                   await Promise.all([loadQueue(), refreshQueueCounts()]);
                 }}
@@ -1518,6 +1600,81 @@ export function OpdView() {
                     className="max-h-[88vh] max-w-[92vw] rounded-lg object-contain"
                     onClick={(e) => e.stopPropagation()}
                   />
+                </div>
+              )}
+
+              {/* Home-Care Summary Modal (Copy / 1-Click Send LINE) */}
+              {homeCareOpen && (
+                <div
+                  className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/70 p-4"
+                  role="dialog"
+                  aria-modal="true"
+                  onClick={() => setHomeCareOpen(false)}
+                >
+                  <div
+                    className="sf-card w-full max-w-xl rounded-2xl bg-white p-6"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <h4 className="text-base font-bold text-[#042130]">
+                          ใบคำแนะนำดูแลกลับบ้าน · {selectedVisit.pets?.name ?? "-"}
+                        </h4>
+                        <p className="text-xs text-[#535862]">
+                          {selectedVisit.owners?.line_user_id
+                            ? "เชื่อมต่อ LINE OA แล้ว พร้อมส่งเข้าแชทเจ้าของได้ทันที"
+                            : "เจ้าของยังไม่ได้ผูก LINE OA (ระบบจะบันทึกจำลองหรือกดคัดลอกส่งเองได้)"}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setHomeCareOpen(false)}
+                        aria-label="ปิดหน้าต่าง"
+                        className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F6F9FA] text-[#535862] hover:bg-[#E5E5E5]"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {homeCareLoading ? (
+                      <div className="mt-4 space-y-2">
+                        <div className="sf-skeleton h-4 w-2/3 rounded" />
+                        <div className="sf-skeleton h-32 w-full rounded-xl" />
+                      </div>
+                    ) : (
+                      <textarea
+                        rows={10}
+                        value={homeCareText}
+                        onChange={(e) => setHomeCareText(e.target.value)}
+                        className="mt-4 w-full rounded-xl border border-[#CCCCCC] bg-[#FAFAFA] p-3 text-xs leading-relaxed text-[#101314] focus:border-[#0D9488] focus:bg-white focus:outline-none"
+                      />
+                    )}
+
+                    <div className="mt-4 flex flex-wrap justify-end gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => {
+                          if (typeof navigator !== "undefined" && navigator.clipboard) {
+                            void navigator.clipboard.writeText(homeCareText);
+                            toast.success("คัดลอกข้อความคำแนะนำกลับบ้านแล้ว");
+                          }
+                        }}
+                        disabled={homeCareLoading || !homeCareText.trim()}
+                      >
+                        <Copy className="h-4 w-4" />
+                        คัดลอกข้อความ
+                      </Button>
+                      <Button
+                        type="button"
+                        disabled={homeCareLoading || sendingHomeCare || !homeCareText.trim()}
+                        onClick={() => void handleSendHomeCareLine()}
+                      >
+                        <Send className="h-4 w-4" />
+                        {sendingHomeCare ? "กำลังส่ง..." : "ส่งเข้า LINE เจ้าของ"}
+                      </Button>
+                    </div>
+                  </div>
                 </div>
               )}
             </>

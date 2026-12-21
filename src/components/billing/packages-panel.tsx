@@ -339,7 +339,7 @@ export function PackagesPanel() {
           .eq("id", redeemTarget.id);
         if (uErr) throw new Error(uErr.message);
 
-        await supabase.from("package_usage_logs").insert({
+        const { error: logErr } = await supabase.from("package_usage_logs").insert({
           wallet_id: redeemTarget.id,
           pet_id: redeemTarget.pet_id ?? null,
           credits_used: qty,
@@ -347,6 +347,7 @@ export function PackagesPanel() {
           note: redeemNote.trim() || null,
           used_by: currentStaff.full_name,
         });
+        if (logErr) throw new Error(logErr.message);
       }
 
       if (notifyLine && redeemTarget.owners?.full_name) {

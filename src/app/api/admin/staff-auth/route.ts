@@ -37,46 +37,64 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Server-side RBAC check: ensure caller maps to an active Admin staff profile
+    // Server-side RBAC check (fail-closed): ensure caller maps to an active Admin staff profile
     const callerUid = callerData.user.id;
     const callerUsername = formatDisplayUsername(callerData.user.email).toLowerCase();
-    const { data: activeStaffRows } = await anonClient
+    const { data: activeStaffRows, error: staffErr } = await anonClient
       .from("staff_profiles")
       .select("id, full_name, role, pin_code, auth_user_id, login_username")
       .eq("is_active", true);
 
-    if (Array.isArray(activeStaffRows) && activeStaffRows.length > 0) {
-      const callerProfile =
-        activeStaffRows.find(
-          (s) =>
-            (s as { auth_user_id?: string | null }).auth_user_id === callerUid
-        ) ??
-        activeStaffRows.find((s) => {
-          const uname = (
-            (s as { login_username?: string | null }).login_username ?? ""
-          ).toLowerCase();
-          const pin = String(s.pin_code ?? "").toLowerCase();
-          const fname = String(s.full_name ?? "").toLowerCase();
-          return (
-            callerUsername !== "" &&
-            (uname === callerUsername ||
-              pin === callerUsername ||
-              fname === callerUsername)
-          );
-        }) ??
-        (callerUsername === "admin" || callerUsername.startsWith("owner")
-          ? activeStaffRows.find((s) => s.role === "admin")
-          : undefined);
+    if (staffErr) {
+      return NextResponse.json(
+        { error: "ไม่สามารถตรวจสอบสิทธิ์ผู้บริหารจากฐานข้อมูลได้" },
+        { status: 500 }
+      );
+    }
 
-      if (!callerProfile || callerProfile.role !== "admin") {
-        return NextResponse.json(
-          {
-            error:
-              "จำกัดสิทธิ์เฉพาะผู้บริหารคลินิก (Admin) เท่านั้นที่จัดการรหัสผ่านหรือระงับบัญชีบุคลากรได้",
-          },
-          { status: 403 }
+    if (!Array.isArray(activeStaffRows) || activeStaffRows.length === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "ไม่พบข้อมูลโปรไฟล์ผู้บริหารคลินิกที่ใช้งานอยู่ (Fail-Closed RBAC)",
+        },
+        { status: 403 }
+      );
+    }
+
+    const callerProfile =
+      activeStaffRows.find(
+        (s) =>
+          (s as { auth_user_id?: string | null }).auth_user_id === callerUid
+      ) ??
+      activeStaffRows.find((s) => {
+        const linkedId = (s as { auth_user_id?: string | null }).auth_user_id;
+        if (linkedId) return false;
+        const uname = (
+          (s as { login_username?: string | null }).login_username ?? ""
+        ).toLowerCase();
+        const pin = String(s.pin_code ?? "").toLowerCase();
+        return (
+          callerUsername !== "" &&
+          (uname === callerUsername || pin === callerUsername)
         );
-      }
+      }) ??
+      (callerUsername === "admin"
+        ? activeStaffRows.find(
+            (s) =>
+              s.role === "admin" &&
+              !(s as { auth_user_id?: string | null }).auth_user_id
+          )
+        : undefined);
+
+    if (!callerProfile || callerProfile.role !== "admin") {
+      return NextResponse.json(
+        {
+          error:
+            "จำกัดสิทธิ์เฉพาะผู้บริหารคลินิก (Admin) เท่านั้นที่จัดการรหัสผ่านหรือระงับบัญชีบุคลากรได้",
+        },
+        { status: 403 }
+      );
     }
 
     const body = (await req.json()) as {
@@ -111,17 +129,24 @@ export async function POST(req: NextRequest) {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
-    const { data: listRes, error: listErr } = await adminClient.auth.admin.listUsers({
-      page: 1,
-      perPage: 1000,
-    });
-    if (listErr) {
-      return NextResponse.json({ error: listErr.message }, { status: 500 });
+    let existing: { id: string; email?: string | null } | undefined;
+    for (let page = 1; page <= 10; page++) {
+      const { data: listRes, error: listErr } = await adminClient.auth.admin.listUsers({
+        page,
+        perPage: 1000,
+      });
+      if (listErr) {
+        return NextResponse.json({ error: listErr.message }, { status: 500 });
+      }
+      const found = listRes.users.find(
+        (u) => (u.email || "").toLowerCase() === authEmail.toLowerCase()
+      );
+      if (found) {
+        existing = found;
+        break;
+      }
+      if (listRes.users.length < 1000) break;
     }
-
-    const existing = listRes.users.find(
-      (u) => (u.email || "").toLowerCase() === authEmail.toLowerCase()
-    );
 
     if (action === "disable") {
       if (!existing) {

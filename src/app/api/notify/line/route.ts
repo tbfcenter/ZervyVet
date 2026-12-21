@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
 
 interface LineNotifyRequest {
   lineUserId?: string;
@@ -10,6 +11,37 @@ interface LineNotifyRequest {
 
 export async function POST(request: Request) {
   try {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+    const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+    const isRealDb = Boolean(
+      supabaseUrl &&
+        supabaseAnonKey &&
+        !supabaseUrl.includes("your-project-id") &&
+        !supabaseAnonKey.includes("your-anon-public-key")
+    );
+
+    if (isRealDb) {
+      const authHeader = request.headers.get("authorization") || "";
+      const jwt = authHeader.replace(/^Bearer\s+/i, "").trim();
+      if (!jwt) {
+        return NextResponse.json(
+          { ok: false, status: "failed", error: "กรุณาเข้าสู่ระบบก่อนส่งแจ้งเตือน LINE" },
+          { status: 401 }
+        );
+      }
+      const authClient = createClient(supabaseUrl, supabaseAnonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+        global: { headers: { Authorization: `Bearer ${jwt}` } },
+      });
+      const { data: userData, error: userErr } = await authClient.auth.getUser(jwt);
+      if (userErr || !userData.user) {
+        return NextResponse.json(
+          { ok: false, status: "failed", error: "สิทธิ์ผู้ใช้งานไม่ถูกต้องหรือหมดอายุ" },
+          { status: 401 }
+        );
+      }
+    }
+
     const body = (await request.json()) as LineNotifyRequest;
     if (!body.message?.trim() && !body.flexContents) {
       return NextResponse.json(
@@ -20,13 +52,15 @@ export async function POST(request: Request) {
 
     const token = process.env.LINE_CHANNEL_ACCESS_TOKEN;
 
-    if (!token || !body.lineUserId) {
+    if (!isRealDb || !token || !body.lineUserId) {
       return NextResponse.json({
         ok: true,
         status: "simulated",
-        note: !token
-          ? "ยังไม่ได้ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN ใน .env.local (บันทึกประวัติแจ้งเตือนแล้ว)"
-          : "เจ้าของยังไม่ได้ผูก LINE User ID (บันทึกประวัติแจ้งเตือนแล้ว)",
+        note: !isRealDb
+          ? "โหมดสาธิต (Demo) — บันทึกจำลองการส่ง LINE แล้ว"
+          : !token
+            ? "ยังไม่ได้ตั้งค่า LINE_CHANNEL_ACCESS_TOKEN ใน .env.local (บันทึกประวัติแจ้งเตือนแล้ว)"
+            : "เจ้าของยังไม่ได้ผูก LINE User ID (บันทึกประวัติแจ้งเตือนแล้ว)",
       });
     }
 

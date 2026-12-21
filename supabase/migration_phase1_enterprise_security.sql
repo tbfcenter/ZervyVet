@@ -21,7 +21,8 @@ alter table public.staff_profiles
   add column if not exists login_username text;
 
 alter table public.invoices
-  add column if not exists payment_breakdown jsonb;
+  add column if not exists payment_breakdown jsonb,
+  add column if not exists slip_url text;
 
 alter table public.audit_logs
   add column if not exists auth_uid uuid,
@@ -131,22 +132,8 @@ begin
     return v_staff;
   end if;
 
-  -- 5) Fallback to least-privileged active reception/vet match only if email is external custom admin email
-  select *
-  into v_staff
-  from public.staff_profiles
-  where is_active = true
-  order by
-    case role
-      when 'admin' then 1
-      when 'vet' then 2
-      when 'reception' then 3
-      else 4
-    end asc,
-    created_at asc
-  limit 1;
-
-  return v_staff;
+  -- 5) Fail-closed: unmatched authenticated users MUST NOT be escalated to admin
+  return null;
 end;
 $$;
 
@@ -157,7 +144,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select coalesce((public.current_staff_profile()).role, 'reception');
+  select coalesce((public.current_staff_profile()).role, 'unauthorized');
 $$;
 
 create or replace function public.current_staff_name()
@@ -427,7 +414,8 @@ create or replace function public.checkout_visit_invoice_tx(
   p_payment_method text default 'cash',
   p_receipt_type text default 'receipt',
   p_issued_by text default null,
-  p_payment_breakdown jsonb default null
+  p_payment_breakdown jsonb default null,
+  p_slip_url text default null
 )
 returns jsonb
 language plpgsql
@@ -444,6 +432,14 @@ declare
   v_items_json jsonb;
   v_warnings text[];
   v_deposit_to_use numeric(12,2);
+  v_items_subtotal numeric(12,2);
+  v_subtotal numeric(12,2);
+  v_member_disc numeric(12,2);
+  v_extra_disc numeric(12,2);
+  v_after_disc numeric(12,2);
+  v_vat numeric(12,2);
+  v_grand_total numeric(12,2);
+  v_paid numeric(12,2);
 begin
   if auth.uid() is null then
     raise exception 'กรุณาเข้าสู่ระบบก่อนรับชำระเงิน';
@@ -479,9 +475,34 @@ begin
     raise exception 'ไม่พบข้อมูลเจ้าของสัตว์เลี้ยงของเคสนี้';
   end if;
 
-  v_deposit_to_use := greatest(0, round(coalesce(p_deposit_used, 0), 2));
+  -- Recompute authoritative subtotal from visit_items on server side (anti-tampering)
+  select coalesce(round(sum(coalesce(total_price, 0)), 2), 0)
+  into v_items_subtotal
+  from public.visit_items
+  where visit_id = v_visit.id;
+
+  v_subtotal := case
+    when v_items_subtotal > 0 then v_items_subtotal
+    else greatest(0, round(coalesce(p_subtotal, 0), 2))
+  end;
+  v_member_disc := least(
+    v_subtotal,
+    greatest(0, round(v_subtotal * coalesce(v_owner.discount_percent, 0) / 100.0, 2))
+  );
+  v_extra_disc := least(
+    greatest(0, v_subtotal - v_member_disc),
+    greatest(0, round(coalesce(p_extra_discount, 0), 2))
+  );
+  v_after_disc := greatest(0, round(v_subtotal - v_member_disc - v_extra_disc, 2));
+  v_vat := greatest(0, round(coalesce(p_vat_amount, 0), 2));
+  v_grand_total := greatest(v_after_disc, round(coalesce(p_grand_total, v_after_disc), 2));
+  v_deposit_to_use := least(v_grand_total, greatest(0, round(coalesce(p_deposit_used, 0), 2)));
   if v_deposit_to_use > coalesce(v_owner.deposit_balance, 0) then
     raise exception 'ยอดเงินมัดจำคงเหลือไม่เพียงพอ (คงเหลือ % บาท)', v_owner.deposit_balance;
+  end if;
+  v_paid := greatest(0, round(coalesce(p_paid_amount, 0), 2));
+  if v_paid + v_deposit_to_use < (v_grand_total - 0.05) then
+    raise exception 'ยอดชำระรวมไม่ตรงกับยอดสุทธิของบิล (% บาท)', v_grand_total;
   end if;
 
   v_inv_no := public.next_doc_no('INV', v_date_key, 3);
@@ -502,24 +523,26 @@ begin
     payment_status,
     receipt_type,
     issued_by,
-    payment_breakdown
+    payment_breakdown,
+    slip_url
   ) values (
     coalesce(p_branch_id, v_visit.branch_id),
     v_inv_no,
     v_visit.id,
     v_visit.owner_id,
-    round(coalesce(p_subtotal, 0), 2),
-    round(coalesce(p_member_discount, 0), 2),
-    round(coalesce(p_extra_discount, 0), 2),
-    round(coalesce(p_vat_amount, 0), 2),
-    round(coalesce(p_grand_total, 0), 2),
+    v_subtotal,
+    v_member_disc,
+    v_extra_disc,
+    v_vat,
+    v_grand_total,
     v_deposit_to_use,
-    round(coalesce(p_paid_amount, 0), 2),
+    v_paid,
     p_payment_method,
     'paid',
     p_receipt_type,
     coalesce(nullif(trim(p_issued_by), ''), public.current_staff_name()),
-    p_payment_breakdown
+    p_payment_breakdown,
+    nullif(trim(coalesce(p_slip_url, '')), '')
   )
   returning * into v_invoice;
 
@@ -575,7 +598,7 @@ end;
 $$;
 
 grant execute on function public.checkout_visit_invoice_tx(
-  uuid, uuid, text, numeric, numeric, numeric, numeric, numeric, numeric, numeric, text, text, text, jsonb
+  uuid, uuid, text, numeric, numeric, numeric, numeric, numeric, numeric, numeric, text, text, text, jsonb, text
 ) to authenticated;
 
 -- ----------------------------------------------------------------------------
@@ -1140,7 +1163,10 @@ create policy "rbac_audit_insert_only"
   on public.audit_logs
   for insert
   to authenticated
-  with check (true);
+  with check (
+    coalesce(source, 'app') = 'app'
+    and public.current_staff_role() in ('admin', 'vet', 'reception', 'groomer')
+  );
 
 -- 9.3 Invoices & Financial Tables: Groomer blocked from issuing/editing finance; Void/Update Admin-only
 alter table public.invoices enable row level security;

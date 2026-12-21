@@ -146,6 +146,7 @@ export interface CheckoutVisitTxInput {
   paymentBreakdown: PaymentBreakdown;
   receiptType: "receipt" | "tax_invoice";
   issuedBy: string;
+  slipUrl?: string | null;
   items: VisitItem[];
   fallbackSeqHint?: number;
 }
@@ -175,6 +176,7 @@ export async function checkoutVisitInvoiceTx(
       p_receipt_type: input.receiptType,
       p_issued_by: input.issuedBy,
       p_payment_breakdown: input.paymentBreakdown,
+      p_slip_url: input.slipUrl ?? null,
     });
 
     if (!error && data && typeof data === "object") {
@@ -216,6 +218,7 @@ export async function checkoutVisitInvoiceTx(
     payment_breakdown: input.paymentBreakdown,
     payment_status: "paid",
     receipt_type: input.receiptType,
+    slip_url: input.slipUrl ?? null,
     issued_by: input.issuedBy,
   };
 
@@ -225,8 +228,20 @@ export async function checkoutVisitInvoiceTx(
     .select()
     .single();
 
-  if (invErr && isMissingRpcOrColumnError(invErr.message)) {
-    delete baseInsert.payment_breakdown;
+  if (
+    invErr &&
+    (isMissingRpcOrColumnError(invErr.message) ||
+      invErr.message.toLowerCase().includes("slip_url"))
+  ) {
+    const errLower = invErr.message.toLowerCase();
+    if (errLower.includes("slip_url")) {
+      delete baseInsert.slip_url;
+    } else if (errLower.includes("payment_breakdown")) {
+      delete baseInsert.payment_breakdown;
+    } else {
+      delete baseInsert.slip_url;
+      delete baseInsert.payment_breakdown;
+    }
     const retry = await supabase.from("invoices").insert(baseInsert).select().single();
     invData = retry.data;
     invErr = retry.error;

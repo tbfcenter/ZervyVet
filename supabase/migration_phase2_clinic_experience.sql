@@ -183,7 +183,7 @@ begin
         'queue_no', v.visit_no,
         'pet_name', p.name,
         'species', p.species,
-        'owner_label', 'คุณ' || split_part(trim(coalesce(o.full_name, '')), ' ', 1),
+        'owner_label', 'คุณ' || regexp_replace(split_part(trim(coalesce(o.full_name, '')), ' ', 1), '^คุณ', ''),
         'visit_type', v.visit_type,
         'status', v.status,
         'vet_name', v.vet_name,
@@ -208,7 +208,7 @@ begin
         'queue_no', g.queue_no,
         'pet_name', p.name,
         'species', p.species,
-        'owner_label', 'คุณ' || split_part(trim(coalesce(o.full_name, '')), ' ', 1),
+        'owner_label', 'คุณ' || regexp_replace(split_part(trim(coalesce(o.full_name, '')), ' ', 1), '^คุณ', ''),
         'status', g.status,
         'groomer_name', g.groomer_name,
         'created_at', g.created_at

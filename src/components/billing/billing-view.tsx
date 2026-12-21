@@ -10,6 +10,7 @@ import {
   Printer,
   Receipt,
   RefreshCw,
+  Upload,
   Wallet,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -74,6 +75,7 @@ export function BillingView() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
   const [splitCash, setSplitCash] = useState("0");
   const [splitSecondMethod, setSplitSecondMethod] = useState<"transfer" | "credit_card">("transfer");
+  const [slipFile, setSlipFile] = useState<File | null>(null);
   const [printSize, setPrintSize] = useState<PrintSize>("80mm");
   const [lastInvoice, setLastInvoice] = useState<{
     invoice: Invoice;
@@ -221,6 +223,32 @@ export function BillingView() {
         splitSecondMethod,
       });
 
+      let slipUrl: string | null = null;
+      if (
+        slipFile &&
+        (paymentMethod === "transfer" ||
+          (paymentMethod === "mixed" && splitSecondMethod === "transfer"))
+      ) {
+        if (!slipFile.type.startsWith("image/")) {
+          throw new Error("กรุณาแนบไฟล์รูปภาพสลิปโอนเงินเท่านั้น (JPG/PNG/WebP)");
+        }
+        if (slipFile.size > 5 * 1024 * 1024) {
+          throw new Error("ขนาดไฟล์สลิปต้องไม่เกิน 5 MB");
+        }
+        const ext = slipFile.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "jpg";
+        const slipPath = `slips/${selectedVisit.id}-${Date.now()}.${ext}`;
+        const { error: upErr } = await supabase.storage
+          .from("clinic-media")
+          .upload(slipPath, slipFile, { upsert: true });
+        if (upErr) {
+          throw new Error(`อัปโหลดสลิปไม่สำเร็จ: ${upErr.message}`);
+        }
+        const { data: pub } = supabase.storage
+          .from("clinic-media")
+          .getPublicUrl(slipPath);
+        slipUrl = pub.publicUrl;
+      }
+
       const txRes = await checkoutVisitInvoiceTx(supabase, {
         visitId: selectedVisit.id,
         ownerId: selectedVisit.owner_id,
@@ -240,9 +268,11 @@ export function BillingView() {
         paymentBreakdown: breakdown,
         receiptType: vatMode === "none" ? "receipt" : "tax_invoice",
         issuedBy: currentStaff.full_name,
+        slipUrl,
         items: visitItems,
         fallbackSeqHint: todayInvoices.length,
       });
+      setSlipFile(null);
 
       if (txRes.warnings.length > 0) {
         toast.warning(
@@ -701,27 +731,81 @@ export function BillingView() {
                         </div>
                       </div>
                       {splitSecondMethod === "transfer" && splitRemainder > 0 && (
-                        <PromptPayQr
-                          promptpayId={settings.promptpay_id ?? ""}
-                          amount={splitRemainder}
-                          clinicName={settings.clinic_name}
-                          bankName={settings.bank_name}
-                          bankAccountName={settings.bank_account_name}
-                          bankAccountNo={settings.bank_account_no}
-                        />
+                        <div className="space-y-3">
+                          <PromptPayQr
+                            promptpayId={settings.promptpay_id ?? ""}
+                            amount={splitRemainder}
+                            clinicName={settings.clinic_name}
+                            bankName={settings.bank_name}
+                            bankAccountName={settings.bank_account_name}
+                            bankAccountNo={settings.bank_account_no}
+                          />
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-[#0D9488] bg-white px-4 py-3 text-xs">
+                            <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-[#0F766E]">
+                              <Upload className="h-4 w-4" />
+                              <span>
+                                {slipFile
+                                  ? `แนบสลิปแล้ว: ${slipFile.name}`
+                                  : "แนบรูปสลิปโอนเงิน (หลักฐานกันสลิปปลอม)"}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="sr-only"
+                                onChange={(e) => setSlipFile(e.target.files?.[0] ?? null)}
+                              />
+                            </label>
+                            {slipFile && (
+                              <button
+                                type="button"
+                                onClick={() => setSlipFile(null)}
+                                className="font-semibold text-red-600 hover:underline"
+                              >
+                                ลบรูป
+                              </button>
+                            )}
+                          </div>
+                        </div>
                       )}
                     </div>
                   )}
 
                   {paymentMethod === "transfer" && (
-                    <PromptPayQr
-                      promptpayId={settings.promptpay_id ?? ""}
-                      amount={netPayable}
-                      clinicName={settings.clinic_name}
-                      bankName={settings.bank_name}
-                      bankAccountName={settings.bank_account_name}
-                      bankAccountNo={settings.bank_account_no}
-                    />
+                    <div className="space-y-3">
+                      <PromptPayQr
+                        promptpayId={settings.promptpay_id ?? ""}
+                        amount={netPayable}
+                        clinicName={settings.clinic_name}
+                        bankName={settings.bank_name}
+                        bankAccountName={settings.bank_account_name}
+                        bankAccountNo={settings.bank_account_no}
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-[#0D9488] bg-[#F0FDFA] px-4 py-3 text-xs">
+                        <label className="inline-flex cursor-pointer items-center gap-2 font-semibold text-[#0F766E]">
+                          <Upload className="h-4 w-4" />
+                          <span>
+                            {slipFile
+                              ? `แนบสลิปแล้ว: ${slipFile.name}`
+                              : "แนบรูปสลิปโอนเงิน (หลักฐานกันสลิปปลอม)"}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="sr-only"
+                            onChange={(e) => setSlipFile(e.target.files?.[0] ?? null)}
+                          />
+                        </label>
+                        {slipFile && (
+                          <button
+                            type="button"
+                            onClick={() => setSlipFile(null)}
+                            className="font-semibold text-red-600 hover:underline"
+                          >
+                            ลบรูป
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   )}
                 </CardBody>
               </Card>

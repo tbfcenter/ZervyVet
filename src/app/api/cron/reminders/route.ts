@@ -9,6 +9,15 @@ function addDaysBangkokIso(days: number): string {
   return now.toISOString().slice(0, 10);
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 /**
  * Cron Endpoint ส่งแจ้งเตือนนัดหมายล่วงหน้า (1 และ 3 วัน) + วัคซีนครบกำหนด (3 และ 7 วัน)
  * ด้วย LINE Flex Message อัตโนมัติ พร้อมแนบลิงก์สมุดวัคซีนดิจิทัลแบบมี Token
@@ -17,11 +26,15 @@ function addDaysBangkokIso(days: number): string {
 export async function POST(req: NextRequest) {
   try {
     const cronSecret = process.env.CRON_SECRET;
-    if (cronSecret) {
-      const auth = req.headers.get("authorization") || "";
-      if (auth !== `Bearer ${cronSecret}`) {
-        return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-      }
+    if (!cronSecret) {
+      return NextResponse.json(
+        { error: "ยังไม่ได้ตั้งค่า CRON_SECRET บนเซิร์ฟเวอร์" },
+        { status: 503 }
+      );
+    }
+    const auth = req.headers.get("authorization") || "";
+    if (!constantTimeEqual(auth, `Bearer ${cronSecret}`)) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -52,6 +65,8 @@ export async function POST(req: NextRequest) {
     const clinicName =
       (settingsRow as { clinic_name?: string } | null)?.clinic_name || "Zervy Vet";
 
+    const todayBangkokIso = addDaysBangkokIso(0);
+    const todayStartUtc = `${todayBangkokIso}T00:00:00+07:00`;
     const d1 = addDaysBangkokIso(1);
     const d3 = addDaysBangkokIso(3);
     const d7 = addDaysBangkokIso(7);
@@ -73,6 +88,18 @@ export async function POST(req: NextRequest) {
         "id, vaccine_name, next_due_date, pets:pet_id (hn_code, name, status, passport_token, owners:owner_id (full_name, line_user_id))"
       )
       .in("next_due_date", [d3, d7]);
+
+    // Deduplicate vaccine reminders already sent today
+    const { data: sentTodayLogs } = await db
+      .from("notification_logs")
+      .select("ref_id")
+      .eq("ref_type", "vaccine_auto")
+      .gte("created_at", todayStartUtc);
+    const alreadySentVaccineIds = new Set(
+      (sentTodayLogs ?? [])
+        .map((r) => String((r as { ref_id?: string | null }).ref_id ?? ""))
+        .filter(Boolean)
+    );
 
     let sentCount = 0;
     let simulatedCount = 0;
@@ -214,10 +241,11 @@ export async function POST(req: NextRequest) {
       });
 
       if (ok) {
-        await db
+        const { error: updErr } = await db
           .from("appointments")
           .update({ reminder_sent: true })
           .eq("id", a.id);
+        if (updErr) failedCount++;
       }
     }
 
@@ -249,6 +277,7 @@ export async function POST(req: NextRequest) {
             }>
           | null;
       };
+      if (alreadySentVaccineIds.has(v.id)) continue;
       const pet = unwrapOne(v.pets);
       const owner = unwrapOne(pet?.owners);
       if (!pet || pet.status === "deceased") continue;

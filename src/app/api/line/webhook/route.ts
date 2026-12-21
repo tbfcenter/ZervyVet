@@ -71,21 +71,21 @@ export async function POST(req: NextRequest) {
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-    if (channelSecret) {
-      const signature = req.headers.get("x-line-signature") || "";
-      const valid = await verifyLineSignature(rawBody, signature, channelSecret);
-      if (!valid) {
-        return NextResponse.json({ error: "Invalid LINE signature" }, { status: 401 });
-      }
+    if (!channelSecret || !channelToken || !supabaseUrl || !serviceKey) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "ต้องตั้งค่า LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN และ SUPABASE_SERVICE_ROLE_KEY บนเซิร์ฟเวอร์",
+        },
+        { status: 503 }
+      );
     }
 
-    if (!channelToken || !supabaseUrl || !serviceKey) {
-      return NextResponse.json({
-        ok: true,
-        skipped: true,
-        reason:
-          "ต้องตั้งค่า LINE_CHANNEL_ACCESS_TOKEN, LINE_CHANNEL_SECRET และ SUPABASE_SERVICE_ROLE_KEY บนเซิร์ฟเวอร์",
-      });
+    const signature = req.headers.get("x-line-signature") || "";
+    const valid = await verifyLineSignature(rawBody, signature, channelSecret);
+    if (!valid) {
+      return NextResponse.json({ error: "Invalid LINE signature" }, { status: 401 });
     }
 
     const payload = JSON.parse(rawBody) as { events?: LineWebhookEvent[] };
@@ -149,11 +149,17 @@ export async function POST(req: NextRequest) {
           if (own) ownerRow = own as OwnerLookup;
         }
       } else if (digits.length >= 9 && digits.length <= 12) {
+        const last4 = digits.slice(-4);
+        const dashed =
+          digits.length === 10
+            ? `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`
+            : digits;
         const { data: candidates } = await adminDb
           .from("owners")
           .select("id, full_name, phone, member_code")
           .neq("member_code", "MEM-WALKIN")
-          .limit(500);
+          .or(`phone.eq.${digits},phone.eq.${dashed},phone.ilike.%${last4}%`)
+          .limit(50);
         ownerRow =
           ((candidates ?? []) as OwnerLookup[]).find(
             (o) => normalizeDigits(o.phone) === digits
@@ -184,10 +190,19 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      await adminDb
+      const { error: bindErr } = await adminDb
         .from("owners")
         .update({ line_user_id: lineUserId, updated_at: new Date().toISOString() })
         .eq("id", ownerRow.id);
+      if (bindErr) {
+        await replyLine(channelToken, ev.replyToken, [
+          {
+            type: "text",
+            text: "ขออภัย ระบบไม่สามารถบันทึกการเชื่อมต่อบัญชีได้ในขณะนี้ กรุณาลองใหม่อีกครั้งค่ะ",
+          },
+        ]);
+        continue;
+      }
 
       const portalUrl =
         primaryPet && appOrigin

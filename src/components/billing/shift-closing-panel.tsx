@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Ban, Calculator, CheckCircle2, Printer } from "lucide-react";
+import { Ban, Calculator, CheckCircle2, Image as ImageIcon, Printer, X } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import {
@@ -41,6 +41,7 @@ export function ShiftClosingPanel({
   const [voidTarget, setVoidTarget] = useState<Invoice | null>(null);
   const [voidReason, setVoidReason] = useState("");
   const [reprintInvoice, setReprintInvoice] = useState<Invoice | null>(null);
+  const [slipPreviewUrl, setSlipPreviewUrl] = useState<string | null>(null);
 
   const paidInvoices = todayInvoices.filter((i) => i.payment_status === "paid");
   const channelTotals = paidInvoices.reduce(
@@ -287,6 +288,17 @@ export function ShiftClosingPanel({
                     <span className="font-semibold">
                       {formatCurrencyTHB(Number(inv.paid_amount))}
                     </span>
+                    {inv.slip_url && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSlipPreviewUrl(inv.slip_url ?? null)}
+                      >
+                        <ImageIcon className="h-3.5 w-3.5 text-[#0D9488]" />
+                        ดูสลิปโอน
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
@@ -431,6 +443,38 @@ export function ShiftClosingPanel({
                 {PAYMENT_STATUS_TH[reprintInvoice.payment_status] ?? reprintInvoice.payment_status}
               </p>
             </div>
+          </div>
+        </div>
+      )}
+      {/* Slip Preview Lightbox Modal */}
+      {slipPreviewUrl && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSlipPreviewUrl(null)}
+        >
+          <div
+            className="relative max-w-lg overflow-hidden rounded-2xl bg-white p-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-xs font-bold text-[#042130]">หลักฐานสลิปโอนเงิน</p>
+              <button
+                type="button"
+                onClick={() => setSlipPreviewUrl(null)}
+                aria-label="ปิดรูปสลิป"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[#F6F9FA] text-[#535862] hover:bg-[#E5E5E5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={slipPreviewUrl}
+              alt="หลักฐานสลิปโอนเงิน"
+              className="max-h-[70vh] w-full rounded-xl object-contain"
+            />
           </div>
         </div>
       )}

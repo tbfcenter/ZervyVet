@@ -259,6 +259,7 @@ export interface Invoice {
   payment_breakdown?: PaymentBreakdown | null;
   payment_status: PaymentStatus;
   receipt_type: string;
+  slip_url?: string | null;
   void_reason?: string | null;
   issued_by?: string | null;
   issued_at: string;

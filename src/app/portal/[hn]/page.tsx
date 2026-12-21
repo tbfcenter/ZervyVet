@@ -14,6 +14,7 @@ import {
   Phone,
   Printer,
   ShieldCheck,
+  TrendingUp,
 } from "lucide-react";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { GENDER_SYMBOL } from "@/lib/labels";
@@ -37,6 +38,11 @@ interface PortalAttachment {
   visit_id: string;
   file_url: string;
   caption: string | null;
+}
+
+interface WeightPoint {
+  weight_kg: number;
+  recorded_at: string;
 }
 
 const SPECIES_LABEL: Record<string, string> = {
@@ -93,6 +99,7 @@ function PetParentPortalInner() {
   const [pet, setPet] = useState<PetDetail | null>(null);
   const [vaccines, setVaccines] = useState<VaccineRecord[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
+  const [weights, setWeights] = useState<WeightPoint[]>([]);
   const [stickersByVisitId, setStickersByVisitId] = useState<
     Record<string, Array<{ id: string; file_url: string; caption: string | null }>>
   >({});
@@ -179,6 +186,7 @@ function PetParentPortalInner() {
           vaccines?: VaccineRecord[];
           appointments?: Appointment[];
           attachments?: PortalAttachment[];
+          weights?: WeightPoint[];
         };
 
         if (payload.error === "token_required" || payload.error === "invalid_token") {
@@ -195,6 +203,23 @@ function PetParentPortalInner() {
           setAppointments(
             payload.pet.status === "deceased" ? [] : (payload.appointments ?? [])
           );
+          if (Array.isArray(payload.weights)) {
+            setWeights(
+              payload.weights
+                .map((w) => {
+                  const raw = w as unknown as {
+                    weight_kg?: number;
+                    recorded_at?: string;
+                    date_iso?: string;
+                  };
+                  return {
+                    weight_kg: Number(raw.weight_kg ?? 0),
+                    recorded_at: String(raw.recorded_at ?? raw.date_iso ?? ""),
+                  };
+                })
+                .filter((w) => w.weight_kg > 0 && w.recorded_at)
+            );
+          }
 
           if (Array.isArray(payload.attachments)) {
             const { groupedStickers, groupedSigs } = groupPortalAttachments(
@@ -238,7 +263,23 @@ function PetParentPortalInner() {
 
       if (petData) {
         const found = petData as PetDetail;
-        if (found.passport_token && shareToken && shareToken !== found.passport_token) {
+        const { data: sessData } =
+          supabase.auth && typeof supabase.auth.getSession === "function"
+            ? await supabase.auth.getSession()
+            : { data: { session: null } };
+        const isLoggedIn = Boolean(sessData?.session);
+        if (!isLoggedIn && found.passport_token) {
+          if (!shareToken) {
+            setAccessError("token_required");
+            setLoading(false);
+            return;
+          }
+          if (shareToken !== found.passport_token) {
+            setAccessError("invalid_token");
+            setLoading(false);
+            return;
+          }
+        } else if (found.passport_token && shareToken && shareToken !== found.passport_token) {
           setAccessError("invalid_token");
           setLoading(false);
           return;
@@ -502,6 +543,110 @@ function PetParentPortalInner() {
                 )}
               </CardBody>
             </Card>
+
+            {/* Weight Trend Chart */}
+            {weights.length > 0 && (() => {
+              const sorted = [...weights].sort((a, b) =>
+                a.recorded_at.localeCompare(b.recorded_at)
+              );
+              const vals = sorted.map((w) => w.weight_kg);
+              const minVal = Math.min(...vals);
+              const maxVal = Math.max(...vals);
+              const span = maxVal - minVal || 1;
+              const W = 520;
+              const H = 130;
+              const padX = 28;
+              const padY = 18;
+              const pts = sorted.map((w, idx) => {
+                const x =
+                  sorted.length === 1
+                    ? W / 2
+                    : padX + (idx / (sorted.length - 1)) * (W - padX * 2);
+                const y =
+                  padY + (1 - (w.weight_kg - minVal) / span) * (H - padY * 2);
+                return { x, y, ...w };
+              });
+              const polyline = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+              const latest = sorted[sorted.length - 1];
+              const prev = sorted.length >= 2 ? sorted[sorted.length - 2] : null;
+              const diff = prev ? Number((latest.weight_kg - prev.weight_kg).toFixed(2)) : null;
+
+              return (
+                <Card>
+                  <CardHeader>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <TrendingUp className="h-4 w-4 text-[#0D9488]" />
+                        <h2 className="text-sm font-bold text-[#042130]">
+                          แนวโน้มน้ำหนักตัว ({sorted.length} ครั้งล่าสุด)
+                        </h2>
+                      </div>
+                      <span className="text-xs font-bold text-[#0F766E]">
+                        ล่าสุด {latest.weight_kg} กก.
+                        {diff != null && diff !== 0 && (
+                          <span className="ml-1 font-medium text-[#535862]">
+                            ({diff > 0 ? `+${diff}` : diff} กก.)
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  </CardHeader>
+                  <CardBody>
+                    <svg
+                      viewBox={`0 0 ${W} ${H}`}
+                      className="h-36 w-full overflow-visible"
+                      role="img"
+                      aria-label="กราฟแนวโน้มน้ำหนักสัตว์เลี้ยง"
+                    >
+                      <line
+                        x1={padX}
+                        y1={H - padY}
+                        x2={W - padX}
+                        y2={H - padY}
+                        stroke="#E5E5E5"
+                        strokeWidth="1"
+                      />
+                      {pts.length >= 2 && (
+                        <polyline
+                          fill="none"
+                          stroke="#0D9488"
+                          strokeWidth="2.5"
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                          points={polyline}
+                        />
+                      )}
+                      {pts.map((p, idx) => (
+                        <g key={`${p.recorded_at}-${idx}`}>
+                          <circle cx={p.x} cy={p.y} r="4.5" fill="#0F766E" stroke="#FFFFFF" strokeWidth="2" />
+                          <text
+                            x={p.x}
+                            y={Math.max(11, p.y - 9)}
+                            textAnchor="middle"
+                            fontSize="10"
+                            fontWeight="700"
+                            fill="#042130"
+                          >
+                            {p.weight_kg}
+                          </text>
+                          {(idx === 0 || idx === pts.length - 1 || pts.length <= 6) && (
+                            <text
+                              x={p.x}
+                              y={H - 3}
+                              textAnchor="middle"
+                              fontSize="9"
+                              fill="#64748B"
+                            >
+                              {formatThaiDate(p.recorded_at)}
+                            </text>
+                          )}
+                        </g>
+                      ))}
+                    </svg>
+                  </CardBody>
+                </Card>
+              );
+            })()}
 
             {/* Vaccine & Deworming Records */}
             <Card>

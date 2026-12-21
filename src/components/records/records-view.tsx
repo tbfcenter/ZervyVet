@@ -20,7 +20,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import { toast } from "sonner";
-import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import {
+  getSupabaseClient,
+  isRealSupabaseConfigured,
+  isSupabaseConfigured,
+} from "@/lib/supabase";
 import { nextDocNo } from "@/lib/enterprise-tx";
 import { useClinic } from "@/contexts/clinic-context";
 import { GENDER_SYMBOL, MEMBER_TIER_TH } from "@/lib/labels";
@@ -167,6 +171,15 @@ export function RecordsView() {
     setPortalPet({ pet: token ? { ...pet, passport_token: token } : pet, qrDataUrl, url });
   }
 
+  const [totalOwnersCount, setTotalOwnersCount] = useState(0);
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const isRealDb = isRealSupabaseConfigured() && typeof window !== "undefined";
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedQuery(query.trim()), 250);
+    return () => window.clearTimeout(t);
+  }, [query]);
+
   const loadData = useCallback(async () => {
     const supabase = getSupabaseClient();
     if (!supabase) {
@@ -178,24 +191,74 @@ export function RecordsView() {
     setError(null);
 
     try {
-      const [ownersRes, petsRes] = await Promise.all([
-        supabase
-          .from("owners")
-          .select("*")
-          .order("created_at", { ascending: false }),
-        supabase
-          .from("pets")
-          .select("*")
-          .order("created_at", { ascending: false }),
-      ]);
+      const q = debouncedQuery;
+      // Check if we can use Supabase server-side search/pagination cleanly (works on real Supabase & falls back smoothly on Demo)
+      const qSafe = q.replace(/[%_,()]/g, " ").trim();
 
+      let matchedOwnerIdsFromPets: string[] = [];
+      if (qSafe && isRealDb) {
+        const petSearch = await supabase
+          .from("pets")
+          .select("owner_id")
+          .or(`name.ilike.%${qSafe}%,hn_code.ilike.%${qSafe}%`)
+          .limit(100);
+        if (!petSearch.error && Array.isArray(petSearch.data)) {
+          matchedOwnerIdsFromPets = Array.from(
+            new Set(
+              (petSearch.data as Array<{ owner_id: string }>).map(
+                (r) => r.owner_id
+              )
+            )
+          );
+        }
+      }
+
+      let ownersQuery = supabase
+        .from("owners")
+        .select("*", { count: "exact" })
+        .neq("member_code", "MEM-WALKIN")
+        .order("created_at", { ascending: false });
+
+      if (qSafe && typeof ownersQuery.or === "function") {
+        const orClauses = [
+          `full_name.ilike.%${qSafe}%`,
+          `phone.ilike.%${qSafe}%`,
+          `member_code.ilike.%${qSafe}%`,
+          ...(matchedOwnerIdsFromPets.length > 0
+            ? [`id.in.(${matchedOwnerIdsFromPets.join(",")})`]
+            : []),
+        ];
+        ownersQuery = ownersQuery.or(orClauses.join(","));
+      }
+
+      if (typeof ownersQuery.range === "function") {
+        ownersQuery = ownersQuery.range(0, Math.max(29, visibleLimit - 1));
+      }
+
+      const ownersRes = await ownersQuery;
       if (ownersRes.error) throw new Error(ownersRes.error.message);
-      if (petsRes.error) throw new Error(petsRes.error.message);
 
       const loadedOwners = ((ownersRes.data ?? []) as Owner[]).filter(
         (o) => o.member_code !== "MEM-WALKIN"
       );
-      const loadedPets = (petsRes.data ?? []) as Pet[];
+      setTotalOwnersCount(
+        typeof ownersRes.count === "number" ? ownersRes.count : loadedOwners.length
+      );
+
+      let loadedPets: Pet[] = [];
+      if (loadedOwners.length > 0) {
+        const ownerIds = loadedOwners.map((o) => o.id);
+        const petsBase = supabase
+          .from("pets")
+          .select("*")
+          .order("created_at", { ascending: false });
+        const petsRes =
+          typeof petsBase.in === "function"
+            ? await petsBase.in("owner_id", ownerIds)
+            : await petsBase;
+        if (petsRes.error) throw new Error(petsRes.error.message);
+        loadedPets = (petsRes.data ?? []) as Pet[];
+      }
 
       setOwners(loadedOwners);
       setPets(loadedPets);
@@ -209,7 +272,7 @@ export function RecordsView() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [debouncedQuery, visibleLimit, isRealDb]);
 
   useEffect(() => {
     void loadData();
@@ -583,14 +646,16 @@ export function RecordsView() {
                     </button>
                   );
                 })}
-                {filteredOwners.length > visibleLimit && (
+                {(totalOwnersCount > owners.length ||
+                  filteredOwners.length > visibleLimit) && (
                   <div className="bg-[#F6F9FA] p-3 text-center">
                     <button
                       type="button"
                       onClick={() => setVisibleLimit((prev) => prev + 50)}
                       className="inline-flex min-h-[34px] items-center justify-center rounded-full border border-[#0F766E] bg-white px-4 text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
                     >
-                      แสดงเพิ่มอีก 50 รายชื่อ ({visibleOwners.length} / {filteredOwners.length})
+                      แสดงเพิ่มอีก 50 รายชื่อ ({visibleOwners.length} /{" "}
+                      {Math.max(totalOwnersCount, filteredOwners.length)})
                     </button>
                   </div>
                 )}

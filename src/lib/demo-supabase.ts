@@ -97,6 +97,7 @@ class DemoQueryBuilder {
   private filters: FilterFn[] = [];
   private orders: Array<{ col: string; ascending: boolean }> = [];
   private limitCount: number | null = null;
+  private rangeBounds: [number, number] | null = null;
   private singleMode: "none" | "single" | "maybeSingle" = "none";
 
   constructor(table: string) {
@@ -136,6 +137,39 @@ class DemoQueryBuilder {
     return this;
   }
 
+  in(col: string, vals: unknown[]) {
+    const set = new Set(vals);
+    this.filters.push((r) => set.has(r[col]));
+    return this;
+  }
+
+  or(expr: string) {
+    const clauses = expr.split(",").map((c) => c.trim()).filter(Boolean);
+    this.filters.push((r) =>
+      clauses.some((clause) => {
+        const ilikeMatch = clause.match(/^([^.]+)\.ilike\.(.+)$/i);
+        if (ilikeMatch) {
+          const [, col, rawPat] = ilikeMatch;
+          const needle = rawPat.replace(/%/g, "").toLowerCase();
+          return String(r[col] ?? "").toLowerCase().includes(needle);
+        }
+        const eqMatch = clause.match(/^([^.]+)\.eq\.(.+)$/i);
+        if (eqMatch) {
+          const [, col, val] = eqMatch;
+          return String(r[col] ?? "") === val;
+        }
+        const inMatch = clause.match(/^([^.]+)\.in\.\((.+)\)$/i);
+        if (inMatch) {
+          const [, col, listStr] = inMatch;
+          const allowed = new Set(listStr.split(",").map((s) => s.trim()));
+          return allowed.has(String(r[col] ?? ""));
+        }
+        return false;
+      })
+    );
+    return this;
+  }
+
   gt(col: string, val: unknown) {
     this.filters.push((r) => Number(r[col] ?? 0) > Number(val));
     return this;
@@ -166,6 +200,11 @@ class DemoQueryBuilder {
     return this;
   }
 
+  range(from: number, to: number) {
+    this.rangeBounds = [from, to];
+    return this;
+  }
+
   single() {
     this.singleMode = "single";
     return this;
@@ -191,7 +230,15 @@ class DemoQueryBuilder {
           updated_at: now,
           ...(this.table === "pets"
             ? {
-                passport_token: `demo-${Math.random().toString(36).slice(2, 10)}`,
+                passport_token: (() => {
+                  const arr = new Uint8Array(8);
+                  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
+                    crypto.getRandomValues(arr);
+                  } else {
+                    for (let i = 0; i < arr.length; i++) arr[i] = Math.floor(Math.random() * 256);
+                  }
+                  return Array.from(arr, (b) => b.toString(16).padStart(2, "0")).join("");
+                })(),
               }
             : {}),
           ...(this.table === "invoices" ? { issued_at: now } : {}),
@@ -304,7 +351,9 @@ class DemoQueryBuilder {
       });
     }
 
-    if (this.limitCount !== null) {
+    if (this.rangeBounds !== null) {
+      matched = matched.slice(this.rangeBounds[0], this.rangeBounds[1] + 1);
+    } else if (this.limitCount !== null) {
       matched = matched.slice(0, this.limitCount);
     }
 
@@ -440,6 +489,14 @@ export function createDemoSupabaseClient(): SupabaseClient {
                   String(a.appointment_date ?? "") >= todayIso &&
                   a.status !== "cancelled"
               );
+        const weights = (db.visits ?? [])
+          .filter((v) => v.pet_id === pet.id && v.weight_kg != null && Number(v.weight_kg) > 0)
+          .sort((a, b) => String(b.created_at ?? "").localeCompare(String(a.created_at ?? "")))
+          .slice(0, 12)
+          .map((v) => ({
+            weight_kg: Number(v.weight_kg),
+            recorded_at: String(v.created_at ?? ""),
+          }));
         return {
           data: {
             pet: {
@@ -449,6 +506,7 @@ export function createDemoSupabaseClient(): SupabaseClient {
             vaccines,
             appointments,
             attachments,
+            weights,
           },
           error: null,
         };
@@ -463,7 +521,8 @@ export function createDemoSupabaseClient(): SupabaseClient {
         const firstNameLabel = (ownerId: unknown) => {
           const raw = String(ownersById.get(String(ownerId))?.full_name ?? "").trim();
           if (!raw) return "";
-          return `คุณ${raw.split(/\s+/)[0]}`;
+          const first = raw.split(/\s+/)[0];
+          return first.startsWith("คุณ") ? first : `คุณ${first}`;
         };
 
         const opd = (db.visits ?? [])
@@ -523,6 +582,41 @@ export function createDemoSupabaseClient(): SupabaseClient {
           error: null,
         };
       }
+      if (fnName === "redeem_pet_package_tx") {
+        const walletId = String(args?.p_wallet_id ?? "");
+        const useQty = Math.max(1, Number(args?.p_credits_to_use ?? 1));
+        const wallets = db.pet_package_wallets ?? [];
+        const wallet = wallets.find((w) => String(w.id) === walletId);
+        if (!wallet) {
+          return { data: null, error: { message: "ไม่พบข้อมูลคอร์ส/แพ็กเกจนี้" } };
+        }
+        const rem = Number(wallet.remaining_credits ?? 0);
+        if (rem < useQty) {
+          return {
+            data: null,
+            error: { message: `สิทธิ์คงเหลือไม่เพียงพอ (คงเหลือ ${rem} ครั้ง)` },
+          };
+        }
+        const next = rem - useQty;
+        wallet.remaining_credits = next;
+        wallet.status = next === 0 ? "exhausted" : "active";
+        wallet.updated_at = new Date().toISOString();
+        if (!db.package_usage_logs) db.package_usage_logs = [];
+        const usage = {
+          id: makeId("pkguse"),
+          wallet_id: wallet.id,
+          pet_id: args?.p_pet_id ?? wallet.pet_id ?? null,
+          visit_id: args?.p_visit_id ?? null,
+          credits_used: useQty,
+          balance_after: next,
+          note: args?.p_note ?? null,
+          used_by: args?.p_used_by ?? "พนักงานคลินิก",
+          used_at: new Date().toISOString(),
+        };
+        db.package_usage_logs.push(usage);
+        saveDb();
+        return { data: { wallet, usage }, error: null };
+      }
       return {
         data: null,
         error: { message: `could not find the function public.${fnName}` },
@@ -559,6 +653,20 @@ export function createDemoSupabaseClient(): SupabaseClient {
       async signOut() {
         return { error: null };
       },
+    },
+    channel() {
+      const ch = {
+        on() {
+          return ch;
+        },
+        subscribe() {
+          return ch;
+        },
+      };
+      return ch;
+    },
+    async removeChannel() {
+      return "ok";
     },
     storage: {
       from() {

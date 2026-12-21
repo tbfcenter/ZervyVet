@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import QRCode from "qrcode";
 import {
   AlertTriangle,
   Calculator,
@@ -32,6 +33,7 @@ interface PrescriptionPanelProps {
   petWeightKg?: number | null;
   petAllergies?: string | null;
   ownerName: string;
+  passportToken?: string | null;
   onSentToBilling: () => Promise<void>;
   onApplyBundleSoap?: (bundle: TreatmentBundle) => void;
 }
@@ -45,6 +47,7 @@ export function PrescriptionPanel({
   petWeightKg,
   petAllergies,
   ownerName,
+  passportToken,
   onSentToBilling,
   onApplyBundleSoap,
 }: PrescriptionPanelProps) {
@@ -84,6 +87,24 @@ export function PrescriptionPanel({
 
   // Drug label print targets (single or batch all labels in 1 click)
   const [printLabelItems, setPrintLabelItems] = useState<VisitItem[]>([]);
+  const [labelQrUrl, setLabelQrUrl] = useState<string>("");
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !petHn || petHn === "-") {
+      setLabelQrUrl("");
+      return;
+    }
+    const url = `${window.location.origin}/portal/${encodeURIComponent(petHn)}${
+      passportToken ? `?k=${encodeURIComponent(passportToken)}` : ""
+    }`;
+    void QRCode.toDataURL(url, {
+      width: 96,
+      margin: 0,
+      color: { dark: "#000000", light: "#FFFFFF" },
+    })
+      .then(setLabelQrUrl)
+      .catch(() => setLabelQrUrl(""));
+  }, [petHn, passportToken]);
 
   useEffect(() => {
     if (petWeightKg != null) setCalcWeight(String(petWeightKg));
@@ -728,15 +749,30 @@ export function PrescriptionPanel({
                 </p>
               </div>
 
-              <div className="my-1 flex-1">
-                <p className="text-[12px] font-bold">
-                  {labelItem.item_name} ({labelItem.quantity} {labelItem.unit})
-                </p>
-                <p className="mt-0.5 text-[11px] leading-snug">
-                  {labelItem.usage_instruction || "ใช้ตามสัตวแพทย์สั่ง"}
-                </p>
-                {labelItem.dosage_note && (
-                  <p className="mt-0.5 text-[10px]">{labelItem.dosage_note}</p>
+              <div className="my-1 flex flex-1 items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-[12px] font-bold leading-tight">
+                    {labelItem.item_name} ({labelItem.quantity} {labelItem.unit})
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug">
+                    {labelItem.usage_instruction || "ใช้ตามสัตวแพทย์สั่ง"}
+                  </p>
+                  {labelItem.dosage_note && (
+                    <p className="mt-0.5 text-[10px]">{labelItem.dosage_note}</p>
+                  )}
+                </div>
+                {labelQrUrl && (
+                  <div className="flex shrink-0 flex-col items-center">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={labelQrUrl}
+                      alt={`QR ${petHn}`}
+                      className="h-[15mm] w-[15mm] object-contain"
+                    />
+                    <span className="mt-0.5 text-[6px] font-semibold">
+                      สแกนดูประวัติ
+                    </span>
+                  </div>
                 )}
               </div>
 
