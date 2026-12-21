@@ -139,6 +139,7 @@ export interface Pet {
   photo_url: string | null;
   status: PetStatus;
   deceased_at?: string | null;
+  passport_token?: string | null;
   created_at: string;
   updated_at: string;
 }

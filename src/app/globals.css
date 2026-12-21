@@ -364,4 +364,23 @@ table tbody tr:hover {
     page-break-after: auto;
     break-after: auto;
   }
+
+  .print-drug-label {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .print-sticker-page {
+    width: 80mm !important;
+    height: 50mm !important;
+    page-break-after: always;
+    break-after: page;
+    box-sizing: border-box;
+    overflow: hidden;
+  }
+
+  .print-sticker-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
 }

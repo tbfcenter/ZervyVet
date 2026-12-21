@@ -189,6 +189,11 @@ class DemoQueryBuilder {
           id: makeId(this.table.slice(0, 3)),
           created_at: now,
           updated_at: now,
+          ...(this.table === "pets"
+            ? {
+                passport_token: `demo-${Math.random().toString(36).slice(2, 10)}`,
+              }
+            : {}),
           ...(this.table === "invoices" ? { issued_at: now } : {}),
           ...(this.table === "ipd_admissions" ? { admitted_at: now } : {}),
           ...(this.table === "ipd_care_logs" ? { log_time: now } : {}),
@@ -405,12 +410,26 @@ export function createDemoSupabaseClient(): SupabaseClient {
       }
       if (fnName === "get_pet_passport") {
         const hn = String(args?.p_hn_code ?? "");
+        const token = args?.p_token ? String(args.p_token).trim() : "";
         const pet = (db.pets ?? []).find((p) => p.hn_code === hn);
         if (!pet) return { data: null, error: null };
+        if (pet.passport_token && token && token !== String(pet.passport_token)) {
+          return { data: { error: "invalid_token" }, error: null };
+        }
         const owner = (db.owners ?? []).find((o) => o.id === pet.owner_id);
         const vaccines = (db.vaccine_records ?? []).filter(
           (v) => v.pet_id === pet.id
         );
+        const visitIds = new Set(
+          vaccines.map((v) => v.visit_id).filter(Boolean).map(String)
+        );
+        const attachments = (db.visit_attachments ?? []).filter((att) => {
+          const cap = String(att.caption ?? "");
+          return (
+            visitIds.has(String(att.visit_id ?? "")) &&
+            (cap.startsWith("สติ๊กเกอร์วัคซีน") || cap.startsWith("ลายเซ็นสัตวแพทย์"))
+          );
+        });
         const todayIso = new Date().toISOString().slice(0, 10);
         const appointments =
           pet.status === "deceased"
@@ -429,6 +448,77 @@ export function createDemoSupabaseClient(): SupabaseClient {
             },
             vaccines,
             appointments,
+            attachments,
+          },
+          error: null,
+        };
+      }
+      if (fnName === "get_queue_tv_board") {
+        const branchId = args?.p_branch_id ? String(args.p_branch_id) : null;
+        const clinicRow = (db.clinic_settings ?? [])[0] ?? {};
+        const petsById = new Map((db.pets ?? []).map((p) => [String(p.id), p]));
+        const ownersById = new Map(
+          (db.owners ?? []).map((o) => [String(o.id), o])
+        );
+        const firstNameLabel = (ownerId: unknown) => {
+          const raw = String(ownersById.get(String(ownerId))?.full_name ?? "").trim();
+          if (!raw) return "";
+          return `คุณ${raw.split(/\s+/)[0]}`;
+        };
+
+        const opd = (db.visits ?? [])
+          .filter((v) => {
+            if (branchId && v.branch_id !== branchId) return false;
+            return ["waiting", "in_progress", "ready_for_payment"].includes(
+              String(v.status ?? "")
+            );
+          })
+          .map((v) => {
+            const p = petsById.get(String(v.pet_id));
+            return {
+              id: v.id,
+              queue_no: v.visit_no,
+              pet_name: p?.name ?? "-",
+              species: p?.species ?? "dog",
+              owner_label: firstNameLabel(v.owner_id),
+              visit_type: v.visit_type,
+              status: v.status,
+              vet_name: v.vet_name ?? null,
+              updated_at: v.updated_at ?? v.created_at,
+            };
+          });
+
+        const grooming = (db.grooming_orders ?? [])
+          .filter((g) => {
+            if (branchId && g.branch_id !== branchId) return false;
+            return ["waiting", "bathing", "drying", "ready"].includes(
+              String(g.status ?? "")
+            );
+          })
+          .map((g) => {
+            const p = petsById.get(String(g.pet_id));
+            return {
+              id: g.id,
+              queue_no: g.queue_no,
+              pet_name: p?.name ?? "-",
+              species: p?.species ?? "dog",
+              owner_label: firstNameLabel(g.owner_id),
+              status: g.status,
+              groomer_name: g.groomer_name ?? null,
+              created_at: g.created_at,
+            };
+          });
+
+        return {
+          data: {
+            clinic: {
+              clinic_name: clinicRow.clinic_name ?? "Zervy Vet",
+              logo_url: clinicRow.logo_url ?? null,
+              phone: clinicRow.phone ?? null,
+            },
+            opd,
+            grooming,
+            server_time: new Date().toISOString(),
           },
           error: null,
         };

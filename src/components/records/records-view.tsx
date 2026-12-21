@@ -141,9 +141,30 @@ export function RecordsView() {
   }
 
   async function handleOpenPortalQr(pet: Pet) {
-    const url = `${window.location.origin}/portal/${encodeURIComponent(pet.hn_code)}`;
+    let token = pet.passport_token?.trim() || "";
+    const supabase = getSupabaseClient();
+    if (!token && supabase) {
+      const generated =
+        typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function"
+          ? Array.from(crypto.getRandomValues(new Uint8Array(8)))
+              .map((b) => b.toString(16).padStart(2, "0"))
+              .join("")
+          : `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 8)}`;
+      const { error } = await supabase
+        .from("pets")
+        .update({ passport_token: generated })
+        .eq("id", pet.id);
+      if (!error) {
+        token = generated;
+        setPets((prev) =>
+          prev.map((p) => (p.id === pet.id ? { ...p, passport_token: generated } : p))
+        );
+      }
+    }
+    const base = `${window.location.origin}/portal/${encodeURIComponent(pet.hn_code)}`;
+    const url = token ? `${base}?k=${encodeURIComponent(token)}` : base;
     const qrDataUrl = await QRCode.toDataURL(url, { width: 220, margin: 1 });
-    setPortalPet({ pet, qrDataUrl, url });
+    setPortalPet({ pet: token ? { ...pet, passport_token: token } : pet, qrDataUrl, url });
   }
 
   const loadData = useCallback(async () => {
@@ -947,7 +968,7 @@ export function RecordsView() {
                 คัดลอกลิงก์
               </Button>
               <Link
-                href={`/portal/${encodeURIComponent(portalPet.pet.hn_code)}`}
+                href={portalPet.url}
                 target="_blank"
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[45px] bg-[#0F766E] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#115E59]"
               >

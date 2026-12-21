@@ -1,15 +1,24 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Database,
   LogOut,
   Plus,
   RefreshCw,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { useRealtimeTable } from "@/lib/use-realtime-table";
+import {
+  formatDraftTime,
+  readLocalDraft,
+  useAutoSaveDraft,
+  useNetworkStatus,
+} from "@/lib/use-offline-draft";
 import { useClinic } from "@/contexts/clinic-context";
 import { formatThaiDate } from "@/lib/utils";
 import type {
@@ -64,14 +73,17 @@ export function IpdView() {
     }
   }, [currentStaff.full_name]);
 
-  const loadAdmissions = useCallback(async () => {
+  const isOnline = useNetworkStatus();
+  const lastIpdIdRef = useRef<string | null>(null);
+
+  const loadAdmissions = useCallback(async (silent = false) => {
     const supabase = getSupabaseClient();
     if (!supabase) {
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    if (!silent) setLoading(true);
     let q = supabase
       .from("ipd_admissions")
       .select(
@@ -98,33 +110,101 @@ export function IpdView() {
         prev && list.some((a) => a.id === prev) ? prev : (list[0]?.id ?? null)
       );
     }
-    setLoading(false);
+    if (!silent) setLoading(false);
   }, [activeBranchId]);
 
   useEffect(() => {
-    void loadAdmissions();
+    void loadAdmissions(false);
   }, [loadAdmissions]);
 
   const selected =
     admissions.find((a) => a.id === selectedId) ?? admissions[0] ?? null;
 
-  useEffect(() => {
-    if (!selected) {
+  const selectedAdmId = selected?.id ?? null;
+
+  const loadSelectedLogs = useCallback(async (admId: string | null) => {
+    if (!admId) {
       setLogs([]);
       return;
     }
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
-    void (async () => {
-      const { data } = await supabase
-        .from("ipd_care_logs")
-        .select("*")
-        .eq("admission_id", selected.id)
-        .order("log_time", { ascending: false });
-      setLogs((data ?? []) as IpdCareLog[]);
-    })();
-  }, [selected]);
+    const { data } = await supabase
+      .from("ipd_care_logs")
+      .select("*")
+      .eq("admission_id", admId)
+      .order("log_time", { ascending: false });
+    setLogs((data ?? []) as IpdCareLog[]);
+  }, []);
+
+  useRealtimeTable({
+    channelName: "zervy-ipd-live",
+    tables: ["ipd_admissions", "ipd_care_logs"],
+    onChange: async () => {
+      await Promise.all([
+        loadAdmissions(true),
+        selectedAdmId ? loadSelectedLogs(selectedAdmId) : Promise.resolve(),
+      ]);
+    },
+    pollIntervalMs: 12000,
+    enabled: configured,
+  });
+
+  interface IpdDraftPayload {
+    shift: CareShift;
+    tempC: string;
+    hr: string;
+    appetite: string;
+    treatmentGiven: string;
+    handoverNote: string;
+  }
+
+  const ipdDraftKey = selectedAdmId ? `zervy_ipd_draft_${selectedAdmId}` : "";
+  const ipdDraftData = useMemo<IpdDraftPayload>(
+    () => ({ shift, tempC, hr, appetite, treatmentGiven, handoverNote }),
+    [shift, tempC, hr, appetite, treatmentGiven, handoverNote]
+  );
+  const ipdDraftDirty = Boolean(
+    tempC.trim() || hr.trim() || treatmentGiven.trim() || handoverNote.trim()
+  );
+
+  const { lastSavedAt: ipdDraftSavedAt, clearDraft: clearIpdDraft } =
+    useAutoSaveDraft<IpdDraftPayload>({
+      storageKey: ipdDraftKey,
+      data: ipdDraftData,
+      enabled: Boolean(selectedAdmId),
+      isDirty: ipdDraftDirty,
+      delayMs: 450,
+    });
+
+  useEffect(() => {
+    if (!selectedAdmId) {
+      lastIpdIdRef.current = null;
+      setLogs([]);
+      return;
+    }
+    if (lastIpdIdRef.current !== selectedAdmId) {
+      const saved = readLocalDraft<IpdDraftPayload>(
+        `zervy_ipd_draft_${selectedAdmId}`
+      );
+      if (saved?.data) {
+        setShift(saved.data.shift || "morning");
+        setTempC(saved.data.tempC ?? "");
+        setHr(saved.data.hr ?? "");
+        setAppetite(saved.data.appetite || "กินได้ปกติ");
+        setTreatmentGiven(saved.data.treatmentGiven ?? "");
+        setHandoverNote(saved.data.handoverNote ?? "");
+      } else {
+        setTempC("");
+        setHr("");
+        setTreatmentGiven("");
+        setHandoverNote("");
+      }
+      lastIpdIdRef.current = selectedAdmId;
+    }
+    void loadSelectedLogs(selectedAdmId);
+  }, [selectedAdmId, loadSelectedLogs]);
 
   async function handleAddLog(e: React.FormEvent) {
     e.preventDefault();
@@ -150,11 +230,18 @@ export function IpdView() {
 
       if (error) throw new Error(error.message);
       if (data) setLogs((prev) => [data as IpdCareLog, ...prev]);
+      clearIpdDraft();
+      setTempC("");
+      setHr("");
       setTreatmentGiven("");
       setHandoverNote("");
       toast.success("บันทึกอาการและส่งเวรแล้ว");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "บันทึกไม่สำเร็จ");
+      toast.error(
+        err instanceof Error
+          ? `${err.message} (ระบบเก็บร่างส่งเวรไว้ในเครื่องให้แล้ว)`
+          : "บันทึกไม่สำเร็จ (ระบบเก็บร่างไว้ในเครื่องให้แล้ว)"
+      );
     } finally {
       setSavingLog(false);
     }
@@ -369,7 +456,33 @@ export function IpdView() {
                       />
                     </div>
 
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[11px]">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold ${
+                            isOnline
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {isOnline ? (
+                            <>
+                              <Wifi className="h-3 w-3" />
+                              ออนไลน์
+                            </>
+                          ) : (
+                            <>
+                              <WifiOff className="h-3 w-3" />
+                              ออฟไลน์ · เก็บร่างในเครื่อง
+                            </>
+                          )}
+                        </span>
+                        {ipdDraftSavedAt && (
+                          <span className="text-[#535862]">
+                            บันทึกร่าง {formatDraftTime(ipdDraftSavedAt)}
+                          </span>
+                        )}
+                      </div>
                       <Button type="submit" size="sm" disabled={savingLog}>
                         <Plus className="h-3.5 w-3.5" />
                         {savingLog ? "กำลังบันทึก..." : "บันทึกส่งเวร"}

@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   AlertTriangle,
@@ -15,16 +16,27 @@ import {
   PawPrint,
   Pill,
   RefreshCw,
+  RotateCcw,
   Save,
   Sparkles,
   Stethoscope,
   Thermometer,
   Trash2,
+  Tv,
+  Wifi,
+  WifiOff,
   X,
   ZoomIn,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { useRealtimeTable } from "@/lib/use-realtime-table";
+import {
+  formatDraftTime,
+  readLocalDraft,
+  useAutoSaveDraft,
+  useNetworkStatus,
+} from "@/lib/use-offline-draft";
 import { useClinic } from "@/contexts/clinic-context";
 import { GENDER_SYMBOL } from "@/lib/labels";
 import { formatThaiDate, getBangkokStartOfDayIso } from "@/lib/utils";
@@ -188,15 +200,22 @@ export function OpdView() {
   const [diagnosis, setDiagnosis] = useState("");
   const [nextVisitDate, setNextVisitDate] = useState("");
 
-  const loadQueue = useCallback(async () => {
+  const isOnline = useNetworkStatus();
+  const lastPopulatedVisitIdRef = useRef<string | null>(null);
+  const [draftDirty, setDraftDirty] = useState(false);
+  const [restoredDraftAt, setRestoredDraftAt] = useState<string | null>(null);
+
+  const loadQueue = useCallback(async (silent = false) => {
     const supabase = getSupabaseClient();
     if (!supabase) {
       setLoading(false);
       return;
     }
 
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
 
     try {
       const startOfDay = getBangkokStartOfDayIso();
@@ -227,15 +246,25 @@ export function OpdView() {
         prev && list.some((v) => v.id === prev) ? prev : (list[0]?.id ?? null)
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "โหลดคิวตรวจไม่สำเร็จ");
+      if (!silent) {
+        setError(err instanceof Error ? err.message : "โหลดคิวตรวจไม่สำเร็จ");
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [activeBranchId]);
 
   useEffect(() => {
-    void loadQueue();
+    void loadQueue(false);
   }, [loadQueue]);
+
+  useRealtimeTable({
+    channelName: "zervy-opd-live",
+    tables: ["visits"],
+    onChange: () => loadQueue(true),
+    pollIntervalMs: 12000,
+    enabled: configured,
+  });
 
   const activeQueue = queue.filter(
     (v) => v.status === "waiting" || v.status === "in_progress"
@@ -248,39 +277,146 @@ export function OpdView() {
   const selectedVisit =
     visibleQueue.find((v) => v.id === selectedVisitId) ?? visibleQueue[0] ?? null;
 
-  // Populate form + load pet history, past drugs, labs & attachments when selected visit changes
+  const selectedVisitDbId = selectedVisit?.id ?? null;
+
+  interface OpdDraftPayload {
+    vetName: string;
+    chiefComplaint: string;
+    weightKg: string;
+    tempC: string;
+    heartRate: string;
+    respRate: string;
+    subjective: string;
+    objective: string;
+    assessment: string;
+    plan: string;
+    diagnosis: string;
+    nextVisitDate: string;
+  }
+
+  const draftKey = selectedVisitDbId ? `zervy_opd_draft_${selectedVisitDbId}` : "";
+
+  const currentDraftData = useMemo<OpdDraftPayload>(
+    () => ({
+      vetName,
+      chiefComplaint,
+      weightKg,
+      tempC,
+      heartRate,
+      respRate,
+      subjective,
+      objective,
+      assessment,
+      plan,
+      diagnosis,
+      nextVisitDate,
+    }),
+    [
+      vetName,
+      chiefComplaint,
+      weightKg,
+      tempC,
+      heartRate,
+      respRate,
+      subjective,
+      objective,
+      assessment,
+      plan,
+      diagnosis,
+      nextVisitDate,
+    ]
+  );
+
+  const { lastSavedAt: draftSavedAt, clearDraft: clearOpdDraft } =
+    useAutoSaveDraft<OpdDraftPayload>({
+      storageKey: draftKey,
+      data: currentDraftData,
+      enabled: Boolean(selectedVisitDbId),
+      isDirty: draftDirty,
+      delayMs: 450,
+    });
+
+  // Mark form dirty whenever doctor changes any field after initial population
   useEffect(() => {
-    if (!selectedVisit) {
+    if (!selectedVisitDbId || lastPopulatedVisitIdRef.current !== selectedVisitDbId) {
+      return;
+    }
+    setDraftDirty(true);
+  }, [
+    selectedVisitDbId,
+    chiefComplaint,
+    weightKg,
+    tempC,
+    heartRate,
+    respRate,
+    subjective,
+    objective,
+    assessment,
+    plan,
+    diagnosis,
+    nextVisitDate,
+  ]);
+
+  function resetFormToVisit(visit: VisitWithRelations) {
+    setVetName(visit.vet_name || currentStaff.full_name || "");
+    setChiefComplaint(visit.chief_complaint ?? "");
+    setWeightKg(
+      visit.weight_kg != null
+        ? String(visit.weight_kg)
+        : visit.pets?.weight_kg != null
+          ? String(visit.pets.weight_kg)
+          : ""
+    );
+    setTempC(visit.temp_c != null ? String(visit.temp_c) : "");
+    setHeartRate(visit.heart_rate != null ? String(visit.heart_rate) : "");
+    setRespRate(visit.resp_rate != null ? String(visit.resp_rate) : "");
+    setSubjective(visit.subjective ?? "");
+    setObjective(visit.objective ?? "");
+    setAssessment(visit.assessment ?? "");
+    setPlan(visit.plan ?? "");
+    setDiagnosis(visit.diagnosis ?? "");
+    setNextVisitDate(visit.next_visit_date ?? "");
+  }
+
+  // Populate form ONLY when selected visit ID actually changes (never wipe active typing on realtime refresh!)
+  useEffect(() => {
+    if (!selectedVisit || !selectedVisitDbId) {
+      lastPopulatedVisitIdRef.current = null;
       setHistory([]);
       setHistoryItemsByVisit({});
       setPetLabs([]);
       setAttachments([]);
+      setDraftDirty(false);
+      setRestoredDraftAt(null);
       return;
     }
 
-    // Auto-fill vet name from logged-in user so doctors never have to re-type their name
-    setVetName(selectedVisit.vet_name || currentStaff.full_name || "");
-    setChiefComplaint(selectedVisit.chief_complaint ?? "");
-    setWeightKg(
-      selectedVisit.weight_kg != null
-        ? String(selectedVisit.weight_kg)
-        : selectedVisit.pets?.weight_kg != null
-          ? String(selectedVisit.pets.weight_kg)
-          : ""
-    );
-    setTempC(selectedVisit.temp_c != null ? String(selectedVisit.temp_c) : "");
-    setHeartRate(
-      selectedVisit.heart_rate != null ? String(selectedVisit.heart_rate) : ""
-    );
-    setRespRate(
-      selectedVisit.resp_rate != null ? String(selectedVisit.resp_rate) : ""
-    );
-    setSubjective(selectedVisit.subjective ?? "");
-    setObjective(selectedVisit.objective ?? "");
-    setAssessment(selectedVisit.assessment ?? "");
-    setPlan(selectedVisit.plan ?? "");
-    setDiagnosis(selectedVisit.diagnosis ?? "");
-    setNextVisitDate(selectedVisit.next_visit_date ?? "");
+    if (lastPopulatedVisitIdRef.current !== selectedVisitDbId) {
+      const saved = readLocalDraft<OpdDraftPayload>(
+        `zervy_opd_draft_${selectedVisitDbId}`
+      );
+      if (saved?.data) {
+        setVetName(saved.data.vetName || selectedVisit.vet_name || currentStaff.full_name || "");
+        setChiefComplaint(saved.data.chiefComplaint ?? "");
+        setWeightKg(saved.data.weightKg ?? "");
+        setTempC(saved.data.tempC ?? "");
+        setHeartRate(saved.data.heartRate ?? "");
+        setRespRate(saved.data.respRate ?? "");
+        setSubjective(saved.data.subjective ?? "");
+        setObjective(saved.data.objective ?? "");
+        setAssessment(saved.data.assessment ?? "");
+        setPlan(saved.data.plan ?? "");
+        setDiagnosis(saved.data.diagnosis ?? "");
+        setNextVisitDate(saved.data.nextVisitDate ?? "");
+        setRestoredDraftAt(saved.savedAt);
+        setDraftDirty(true);
+      } else {
+        resetFormToVisit(selectedVisit);
+        setRestoredDraftAt(null);
+        setDraftDirty(false);
+      }
+      lastPopulatedVisitIdRef.current = selectedVisitDbId;
+    }
 
     const supabase = getSupabaseClient();
     if (!supabase) return;
@@ -329,7 +465,8 @@ export function OpdView() {
         setHistoryItemsByVisit({});
       }
     })();
-  }, [selectedVisit, currentStaff.full_name]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedVisitDbId, currentStaff.full_name]);
 
   async function saveExam(goToRx = false) {
     const supabase = getSupabaseClient();
@@ -364,11 +501,18 @@ export function OpdView() {
 
       if (err) throw new Error(err.message);
 
+      clearOpdDraft();
+      setDraftDirty(false);
+      setRestoredDraftAt(null);
       toast.success(`บันทึกผลตรวจ ${selectedVisit.visit_no} แล้ว`);
       if (goToRx) setOpdTab("rx");
-      await Promise.all([loadQueue(), refreshQueueCounts()]);
+      await Promise.all([loadQueue(true), refreshQueueCounts()]);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "บันทึกผลตรวจไม่สำเร็จ");
+      toast.error(
+        err instanceof Error
+          ? `${err.message} (ระบบเก็บร่างไว้ในเครื่องให้แล้ว ไม่หายครับ)`
+          : "บันทึกผลตรวจไม่สำเร็จ (ระบบเก็บร่างไว้ในเครื่องให้แล้ว)"
+      );
     } finally {
       setSaving(false);
     }
@@ -509,17 +653,33 @@ export function OpdView() {
           </h2>
         </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="icon"
-          onClick={() => void loadQueue()}
-          disabled={loading || !configured}
-          aria-label="รีเฟรชคิวตรวจ"
-          title="รีเฟรชคิวตรวจ"
-        >
+        <div className="flex items-center gap-2">
+          <Link
+            href={
+              activeBranchId !== "all"
+                ? `/queue-tv?branch=${encodeURIComponent(activeBranchId)}`
+                : "/queue-tv"
+            }
+            target="_blank"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[45px] border border-[#CCCCCC] bg-white px-3.5 text-xs font-semibold text-[#042130] transition-colors hover:border-[#0D9488] hover:text-[#0F766E]"
+            title="เปิดหน้าจอทีวีเรียกคิว"
+          >
+            <Tv className="h-4 w-4 text-[#0D9488]" />
+            <span className="hidden sm:inline">จอ TV เรียกคิว</span>
+          </Link>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onClick={() => void loadQueue(false)}
+            disabled={loading || !configured}
+            aria-label="รีเฟรชคิวตรวจ"
+            title="รีเฟรชคิวตรวจ"
+          >
           <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-        </Button>
+          </Button>
+        </div>
       </div>
 
       {!configured && (
@@ -770,11 +930,56 @@ export function OpdView() {
               {opdTab === "exam" && (
               <Card key="tab-exam" className="no-print sf-tab-enter">
                 <CardHeader>
-                  <div className="flex items-center gap-2">
-                    <Thermometer className="h-4 w-4 text-[#0D9488]" />
-                    <h3 className="text-sm font-bold text-[#042130]">
-                      สัญญาณชีพและบันทึก SOAP
-                    </h3>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Thermometer className="h-4 w-4 text-[#0D9488]" />
+                      <h3 className="text-sm font-bold text-[#042130]">
+                        สัญญาณชีพและบันทึก SOAP
+                      </h3>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                          isOnline
+                            ? "bg-emerald-50 text-emerald-700"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {isOnline ? (
+                          <>
+                            <Wifi className="h-3 w-3" />
+                            ออนไลน์
+                          </>
+                        ) : (
+                          <>
+                            <WifiOff className="h-3 w-3" />
+                            ออฟไลน์ · เก็บร่างในเครื่อง
+                          </>
+                        )}
+                      </span>
+                      {draftSavedAt && (
+                        <span className="text-[11px] text-[#535862]">
+                          {restoredDraftAt ? "กู้คืนร่างล่าสุด " : "บันทึกร่างอัตโนมัติ "}
+                          {formatDraftTime(draftSavedAt)}
+                        </span>
+                      )}
+                      {(draftSavedAt || restoredDraftAt) && selectedVisit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearOpdDraft();
+                            resetFormToVisit(selectedVisit);
+                            setDraftDirty(false);
+                            setRestoredDraftAt(null);
+                            toast.info("ล้างร่างและโหลดข้อมูลล่าสุดจากระบบแล้ว");
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-[#CCCCCC] bg-white px-2.5 py-0.5 text-[11px] font-semibold text-[#535862] hover:border-red-300 hover:text-red-700"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          ล้างร่าง
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </CardHeader>
 

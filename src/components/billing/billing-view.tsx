@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { useRealtimeTable } from "@/lib/use-realtime-table";
 import {
   buildPaymentBreakdown,
   checkoutVisitInvoiceTx,
@@ -87,14 +88,14 @@ export function BillingView() {
   const [expMethod, setExpMethod] = useState("cash");
   const [savingExp, setSavingExp] = useState(false);
 
-  const loadBillingData = useCallback(async () => {
+  const loadBillingData = useCallback(async (silent = false) => {
     const supabase = getSupabaseClient();
     if (!supabase) {
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    if (!silent) setLoading(true);
     const todayIso = getBangkokTodayIso();
     const startOfDay = getBangkokStartOfDayIso();
 
@@ -137,18 +138,28 @@ export function BillingView() {
     }
     if (!invRes.error) setTodayInvoices((invRes.data ?? []) as Invoice[]);
     if (!expRes.error) setTodayExpenses((expRes.data ?? []) as DailyExpense[]);
-    setLoading(false);
+    if (!silent) setLoading(false);
   }, [activeBranchId]);
 
   useEffect(() => {
-    void loadBillingData();
+    void loadBillingData(false);
   }, [loadBillingData]);
+
+  useRealtimeTable({
+    channelName: "zervy-billing-live",
+    tables: ["visits", "invoices", "daily_expenses"],
+    onChange: () => loadBillingData(true),
+    pollIntervalMs: 12000,
+    enabled: configured,
+  });
 
   const selectedVisit =
     pendingVisits.find((v) => v.id === selectedVisitId) ?? pendingVisits[0] ?? null;
 
+  const activeVisitId = selectedVisit?.id ?? null;
+
   useEffect(() => {
-    if (!selectedVisit) {
+    if (!activeVisitId) {
       setVisitItems([]);
       return;
     }
@@ -162,11 +173,11 @@ export function BillingView() {
       const { data } = await supabase
         .from("visit_items")
         .select("*")
-        .eq("visit_id", selectedVisit.id)
+        .eq("visit_id", activeVisitId)
         .order("created_at", { ascending: true });
       setVisitItems((data ?? []) as VisitItem[]);
     })();
-  }, [selectedVisit]);
+  }, [activeVisitId]);
 
   // Calculations
   const subtotal = visitItems.reduce((s, i) => s + Number(i.total_price ?? 0), 0);

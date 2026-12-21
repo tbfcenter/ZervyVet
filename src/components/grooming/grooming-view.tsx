@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   ArrowRight,
   Bell,
@@ -8,10 +9,12 @@ import {
   Plus,
   Scissors,
   Send,
+  Tv,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { useRealtimeTable } from "@/lib/use-realtime-table";
 import { nextDocNo } from "@/lib/enterprise-tx";
 import { sendLineNotification } from "@/lib/line-client";
 import { useClinic } from "@/contexts/clinic-context";
@@ -64,14 +67,14 @@ export function GroomingView() {
     }
   }, [currentStaff.id, groomerId, groomers]);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (silent = false) => {
     const supabase = getSupabaseClient();
     if (!supabase) {
       setLoading(false);
       return;
     }
 
-    setLoading(true);
+    if (!silent) setLoading(true);
     const startOfDay = getBangkokStartOfDayIso();
 
     let ordQ = supabase
@@ -98,12 +101,20 @@ export function GroomingView() {
 
     if (!ordRes.error) setOrders((ordRes.data ?? []) as GroomingWithRel[]);
     if (!petRes.error) setPets((petRes.data ?? []) as PetOption[]);
-    setLoading(false);
+    if (!silent) setLoading(false);
   }, [activeBranchId]);
 
   useEffect(() => {
-    void loadData();
+    void loadData(false);
   }, [loadData]);
+
+  useRealtimeTable({
+    channelName: "zervy-grooming-live",
+    tables: ["grooming_orders"],
+    onChange: () => loadData(true),
+    pollIntervalMs: 12000,
+    enabled: configured,
+  });
 
   async function handleAddOrder(e: React.FormEvent) {
     e.preventDefault();
@@ -271,10 +282,25 @@ export function GroomingView() {
           </div>
         </div>
 
-        <Button type="button" onClick={() => setAddOpen(true)} disabled={!configured}>
-          <Plus className="h-4 w-4" />
-          เปิดคิวใหม่
-        </Button>
+        <div className="flex items-center gap-2">
+          <Link
+            href={
+              activeBranchId !== "all"
+                ? `/queue-tv?branch=${encodeURIComponent(activeBranchId)}`
+                : "/queue-tv"
+            }
+            target="_blank"
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[45px] border border-[#CCCCCC] bg-white px-3.5 text-xs font-semibold text-[#042130] transition-colors hover:border-[#0D9488] hover:text-[#0F766E]"
+            title="เปิดหน้าจอทีวีเรียกคิว"
+          >
+            <Tv className="h-4 w-4 text-[#0D9488]" />
+            <span className="hidden sm:inline">จอ TV เรียกคิว</span>
+          </Link>
+          <Button type="button" onClick={() => setAddOpen(true)} disabled={!configured}>
+            <Plus className="h-4 w-4" />
+            เปิดคิวใหม่
+          </Button>
+        </div>
       </div>
 
       {!configured && (

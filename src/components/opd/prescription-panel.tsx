@@ -82,8 +82,8 @@ export function PrescriptionPanel({
   const [selectedBundleId, setSelectedBundleId] = useState("");
   const [applyingBundle, setApplyingBundle] = useState(false);
 
-  // Drug label print target
-  const [printLabelItem, setPrintLabelItem] = useState<VisitItem | null>(null);
+  // Drug label print targets (single or batch all labels in 1 click)
+  const [printLabelItems, setPrintLabelItems] = useState<VisitItem[]>([]);
 
   useEffect(() => {
     if (petWeightKg != null) setCalcWeight(String(petWeightKg));
@@ -285,10 +285,31 @@ export function PrescriptionPanel({
   }
 
   function handlePrintLabel(item: VisitItem) {
-    setPrintLabelItem(item);
+    setPrintLabelItems([item]);
     setTimeout(() => {
       window.print();
     }, 80);
+  }
+
+  const labelableItems = items.filter(
+    (it) =>
+      it.category === "medicine" ||
+      it.category === "vaccine" ||
+      it.category === "supply" ||
+      Boolean(it.usage_instruction?.trim())
+  );
+  const batchTargets = labelableItems.length > 0 ? labelableItems : items;
+
+  function handlePrintAllLabels() {
+    if (batchTargets.length === 0) {
+      toast.info("ยังไม่มีรายการสำหรับพิมพ์ฉลากยา");
+      return;
+    }
+    setPrintLabelItems(batchTargets);
+    toast.success(`เตรียมพิมพ์ฉลากยาทั้งหมด ${batchTargets.length} ดวง`);
+    setTimeout(() => {
+      window.print();
+    }, 100);
   }
 
   async function handleSendToBilling() {
@@ -334,7 +355,19 @@ export function PrescriptionPanel({
               สั่งจ่ายยาและบริการ ({items.length})
             </h3>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {batchTargets.length > 0 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handlePrintAllLabels}
+                title="พิมพ์ฉลากยา 80x50mm ต่อเนื่องรวดเดียวทุกซอง"
+              >
+                <Printer className="h-3.5 w-3.5 text-[#0D9488]" />
+                พิมพ์ฉลากทั้งหมด ({batchTargets.length})
+              </Button>
+            )}
             {!isBilled && (
               <Button
                 type="button"
@@ -672,37 +705,46 @@ export function PrescriptionPanel({
         </div>
       )}
 
-      {/* Printable Drug Label (80mm x 50mm) */}
-      {printLabelItem && (
+      {/* Printable Drug Labels (Single or Batch Continuous 80mm x 50mm) */}
+      {printLabelItems.length > 0 && (
         <div className="print-drug-label hidden print:block">
-          <div className="flex h-[50mm] w-[80mm] flex-col justify-between border border-black p-2 text-black">
-            <div className="border-b border-black pb-1">
-              <div className="flex items-center justify-between text-[10px] font-bold">
-                <span>{settings.clinic_name || "Zervy Vet"} · ฉลากยา</span>
-                <span>{formatThaiDate(new Date())}</span>
+          {printLabelItems.map((labelItem, idx) => (
+            <div
+              key={`${labelItem.id}-${idx}`}
+              className="print-sticker-page flex h-[50mm] w-[80mm] flex-col justify-between border border-black p-2 text-black"
+            >
+              <div className="border-b border-black pb-1">
+                <div className="flex items-center justify-between text-[10px] font-bold">
+                  <span>
+                    {settings.clinic_name || "Zervy Vet"} · ฉลากยา
+                    {printLabelItems.length > 1
+                      ? ` (${idx + 1}/${printLabelItems.length})`
+                      : ""}
+                  </span>
+                  <span>{formatThaiDate(new Date())}</span>
+                </div>
+                <p className="text-[11px] font-bold">
+                  {petName} ({petHn}) · {ownerName}
+                </p>
               </div>
-              <p className="text-[11px] font-bold">
-                {petName} ({petHn}) · {ownerName}
-              </p>
-            </div>
 
-            <div className="my-1 flex-1">
-              <p className="text-[12px] font-bold">
-                {printLabelItem.item_name} ({printLabelItem.quantity}{" "}
-                {printLabelItem.unit})
-              </p>
-              <p className="mt-0.5 text-[11px] leading-snug">
-                {printLabelItem.usage_instruction || "ใช้ตามสัตวแพทย์สั่ง"}
-              </p>
-              {printLabelItem.dosage_note && (
-                <p className="mt-0.5 text-[10px]">{printLabelItem.dosage_note}</p>
-              )}
-            </div>
+              <div className="my-1 flex-1">
+                <p className="text-[12px] font-bold">
+                  {labelItem.item_name} ({labelItem.quantity} {labelItem.unit})
+                </p>
+                <p className="mt-0.5 text-[11px] leading-snug">
+                  {labelItem.usage_instruction || "ใช้ตามสัตวแพทย์สั่ง"}
+                </p>
+                {labelItem.dosage_note && (
+                  <p className="mt-0.5 text-[10px]">{labelItem.dosage_note}</p>
+                )}
+              </div>
 
-            <div className="border-t border-black pt-0.5 text-[9px]">
-              เคส {visitNo} · เก็บให้พ้นมือเด็กและแสงแดด
+              <div className="border-t border-black pt-0.5 text-[9px]">
+                เคส {visitNo} · เก็บให้พ้นมือเด็กและแสงแดด
+              </div>
             </div>
-          </div>
+          ))}
         </div>
       )}
     </>

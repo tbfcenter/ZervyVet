@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import QRCode from "qrcode";
 import {
   AlertTriangle,
   Calendar,
   CalendarCheck,
+  Lock,
   MapPin,
   PawPrint,
   Phone,
@@ -31,6 +32,13 @@ interface PetDetail extends Pet {
   owners?: Pick<Owner, "full_name" | "phone"> | null;
 }
 
+interface PortalAttachment {
+  id: string;
+  visit_id: string;
+  file_url: string;
+  caption: string | null;
+}
+
 const SPECIES_LABEL: Record<string, string> = {
   dog: "สุนัข",
   cat: "แมว",
@@ -38,9 +46,39 @@ const SPECIES_LABEL: Record<string, string> = {
   other: "สัตว์เลี้ยง",
 };
 
-export default function PetParentPortalPage() {
+function groupPortalAttachments(rows: PortalAttachment[]) {
+  const groupedStickers: Record<
+    string,
+    Array<{ id: string; file_url: string; caption: string | null }>
+  > = {};
+  const groupedSigs: Record<
+    string,
+    { file_url: string; caption: string | null }
+  > = {};
+
+  for (const row of rows) {
+    if (row.caption?.startsWith("ลายเซ็นสัตวแพทย์")) {
+      groupedSigs[row.visit_id] = {
+        file_url: row.file_url,
+        caption: row.caption,
+      };
+    } else {
+      if (!groupedStickers[row.visit_id]) groupedStickers[row.visit_id] = [];
+      groupedStickers[row.visit_id].push({
+        id: row.id,
+        file_url: row.file_url,
+        caption: row.caption,
+      });
+    }
+  }
+  return { groupedStickers, groupedSigs };
+}
+
+function PetParentPortalInner() {
   const params = useParams<{ hn: string }>();
+  const searchParams = useSearchParams();
   const hnCode = decodeURIComponent(params?.hn ?? "");
+  const shareToken = searchParams.get("k")?.trim() || "";
   const configured = isSupabaseConfigured();
   const todayIso = getBangkokTodayIso();
 
@@ -61,60 +99,15 @@ export default function PetParentPortalPage() {
   const [signaturesByVisitId, setSignaturesByVisitId] = useState<
     Record<string, { file_url: string; caption: string | null }>
   >({});
+  const [accessError, setAccessError] = useState<
+    "token_required" | "invalid_token" | null
+  >(null);
   const [previewPhoto, setPreviewPhoto] = useState<{
     url: string;
     caption: string;
   } | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [loading, setLoading] = useState(configured);
-
-  useEffect(() => {
-    const supabase = getSupabaseClient();
-    const visitIds = Array.from(
-      new Set(vaccines.map((v) => v.visit_id).filter((id): id is string => Boolean(id)))
-    );
-    if (!supabase || visitIds.length === 0) return;
-
-    void (async () => {
-      const { data } = await supabase
-        .from("visit_attachments")
-        .select("id, visit_id, file_url, caption")
-        .in("visit_id", visitIds)
-        .or("caption.ilike.สติ๊กเกอร์วัคซีน%,caption.ilike.ลายเซ็นสัตวแพทย์%");
-
-      if (!data) return;
-      const groupedStickers: Record<
-        string,
-        Array<{ id: string; file_url: string; caption: string | null }>
-      > = {};
-      const groupedSigs: Record<
-        string,
-        { file_url: string; caption: string | null }
-      > = {};
-      for (const row of data as Array<{
-        id: string;
-        visit_id: string;
-        file_url: string;
-        caption: string | null;
-      }>) {
-        if (row.caption?.startsWith("ลายเซ็นสัตวแพทย์")) {
-          groupedSigs[row.visit_id] = {
-            file_url: row.file_url,
-            caption: row.caption,
-          };
-        } else {
-          if (!groupedStickers[row.visit_id]) groupedStickers[row.visit_id] = [];
-          groupedStickers[row.visit_id].push({
-            id: row.id,
-            file_url: row.file_url,
-            caption: row.caption,
-          });
-        }
-      }
-      setStickersByVisitId(groupedStickers);
-      setSignaturesByVisitId(groupedSigs);
-    })();
-  }, [vaccines]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !hnCode) return;
@@ -125,7 +118,7 @@ export default function PetParentPortalPage() {
     })
       .then(setQrDataUrl)
       .catch(() => {});
-  }, [hnCode]);
+  }, [hnCode, shareToken]);
 
   useEffect(() => {
     const supabase = getSupabaseClient();
@@ -136,6 +129,7 @@ export default function PetParentPortalPage() {
 
     void (async () => {
       setLoading(true);
+      setAccessError(null);
 
       const { data: setRow } = await supabase
         .from("clinic_settings")
@@ -157,30 +151,85 @@ export default function PetParentPortalPage() {
         });
       }
 
-      // Prefer RLS-safe RPC get_pet_passport if available on production Supabase
-      const rpcRes =
+      // 1) Prefer upgraded Phase 2 RPC get_pet_passport(p_hn_code, p_token)
+      //    which returns stickers & vet signatures directly without exposing visit_attachments to anon!
+      let rpcRes =
         typeof supabase.rpc === "function"
-          ? await supabase.rpc("get_pet_passport", { p_hn_code: hnCode })
+          ? await supabase.rpc("get_pet_passport", {
+              p_hn_code: hnCode,
+              p_token: shareToken || null,
+            })
           : { data: null, error: new Error("no rpc") };
+
+      // Graceful fallback if remote DB only has Phase 0 1-arg RPC
+      if (
+        rpcRes.error &&
+        String(rpcRes.error.message ?? "")
+          .toLowerCase()
+          .includes("could not find the function") &&
+        typeof supabase.rpc === "function"
+      ) {
+        rpcRes = await supabase.rpc("get_pet_passport", { p_hn_code: hnCode });
+      }
 
       if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
         const payload = rpcRes.data as {
+          error?: "token_required" | "invalid_token";
           pet?: PetDetail | null;
           vaccines?: VaccineRecord[];
           appointments?: Appointment[];
+          attachments?: PortalAttachment[];
         };
+
+        if (payload.error === "token_required" || payload.error === "invalid_token") {
+          setAccessError(payload.error);
+          setPet(null);
+          setLoading(false);
+          return;
+        }
+
         if (payload.pet) {
           setPet(payload.pet);
-          setVaccines(payload.vaccines ?? []);
+          const vacList = payload.vaccines ?? [];
+          setVaccines(vacList);
           setAppointments(
             payload.pet.status === "deceased" ? [] : (payload.appointments ?? [])
           );
+
+          if (Array.isArray(payload.attachments)) {
+            const { groupedStickers, groupedSigs } = groupPortalAttachments(
+              payload.attachments
+            );
+            setStickersByVisitId(groupedStickers);
+            setSignaturesByVisitId(groupedSigs);
+          } else {
+            // Fallback query if running against pre-Phase-2 RPC (works for logged-in staff / demo)
+            const visitIds = Array.from(
+              new Set(
+                vacList.map((v) => v.visit_id).filter((id): id is string => Boolean(id))
+              )
+            );
+            if (visitIds.length > 0) {
+              const { data: attData } = await supabase
+                .from("visit_attachments")
+                .select("id, visit_id, file_url, caption")
+                .in("visit_id", visitIds)
+                .or("caption.ilike.สติ๊กเกอร์วัคซีน%,caption.ilike.ลายเซ็นสัตวแพทย์%");
+              if (Array.isArray(attData)) {
+                const { groupedStickers, groupedSigs } = groupPortalAttachments(
+                  attData as PortalAttachment[]
+                );
+                setStickersByVisitId(groupedStickers);
+                setSignaturesByVisitId(groupedSigs);
+              }
+            }
+          }
           setLoading(false);
           return;
         }
       }
 
-      // Fallback for demo mode / pre-migration
+      // 2) Fallback for demo mode / pre-migration
       const { data: petData } = await supabase
         .from("pets")
         .select("*, owners:owner_id (full_name, phone)")
@@ -189,6 +238,11 @@ export default function PetParentPortalPage() {
 
       if (petData) {
         const found = petData as PetDetail;
+        if (found.passport_token && shareToken && shareToken !== found.passport_token) {
+          setAccessError("invalid_token");
+          setLoading(false);
+          return;
+        }
         setPet(found);
 
         const [vacRes, apptRes] = await Promise.all([
@@ -208,12 +262,33 @@ export default function PetParentPortalPage() {
                 .order("appointment_date", { ascending: true }),
         ]);
 
-        if (!vacRes.error) setVaccines((vacRes.data ?? []) as VaccineRecord[]);
+        const vacList = (!vacRes.error ? (vacRes.data ?? []) : []) as VaccineRecord[];
+        setVaccines(vacList);
         if (!apptRes.error) setAppointments((apptRes.data ?? []) as Appointment[]);
+
+        const visitIds = Array.from(
+          new Set(
+            vacList.map((v) => v.visit_id).filter((id): id is string => Boolean(id))
+          )
+        );
+        if (visitIds.length > 0) {
+          const { data: attData } = await supabase
+            .from("visit_attachments")
+            .select("id, visit_id, file_url, caption")
+            .in("visit_id", visitIds)
+            .or("caption.ilike.สติ๊กเกอร์วัคซีน%,caption.ilike.ลายเซ็นสัตวแพทย์%");
+          if (Array.isArray(attData)) {
+            const { groupedStickers, groupedSigs } = groupPortalAttachments(
+              attData as PortalAttachment[]
+            );
+            setStickersByVisitId(groupedStickers);
+            setSignaturesByVisitId(groupedSigs);
+          }
+        }
       }
       setLoading(false);
     })();
-  }, [hnCode, todayIso]);
+  }, [hnCode, shareToken, todayIso]);
 
   return (
     <div className="min-h-screen bg-[#F6F9FA] pb-12 print:bg-white print:pb-0">
@@ -287,6 +362,23 @@ export default function PetParentPortalPage() {
               <div className="sf-skeleton h-5 w-1/2 rounded" />
               <div className="sf-skeleton h-4 w-2/3 rounded" />
               <div className="sf-skeleton h-20 w-full rounded-xl" />
+            </CardBody>
+          </Card>
+        ) : accessError ? (
+          <Card>
+            <CardBody className="space-y-3 py-12 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-50 text-amber-700">
+                <Lock className="h-6 w-6" />
+              </div>
+              <h2 className="text-base font-bold text-[#042130]">
+                {accessError === "invalid_token"
+                  ? "ลิงก์สมุดวัคซีนไม่ถูกต้องหรือถูกเปลี่ยนรหัสแล้ว"
+                  : "ลิงก์นี้จำเป็นต้องใช้รหัสยืนยันความปลอดภัย (QR Code)"}
+              </h2>
+              <p className="mx-auto max-w-sm text-xs leading-relaxed text-[#535862]">
+                เพื่อปกป้องข้อมูลส่วนตัวของเจ้าของและสัตว์เลี้ยง กรุณาสแกน QR Code
+                หรือขอลิงก์สมุดวัคซีนดิจิทัลฉบับล่าสุดจากคลินิก
+              </p>
             </CardBody>
           </Card>
         ) : !pet ? (
@@ -564,5 +656,19 @@ export default function PetParentPortalPage() {
         </p>
       </div>
     </div>
+  );
+}
+
+export default function PetParentPortalPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-screen items-center justify-center bg-[#F6F9FA] text-sm text-[#535862]">
+          กำลังโหลดสมุดวัคซีนดิจิทัล...
+        </div>
+      }
+    >
+      <PetParentPortalInner />
+    </Suspense>
   );
 }
