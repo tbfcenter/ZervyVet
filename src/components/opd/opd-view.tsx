@@ -38,6 +38,7 @@ import {
   useNetworkStatus,
 } from "@/lib/use-offline-draft";
 import { useClinic } from "@/contexts/clinic-context";
+import { getMetricRangeForSpecies } from "@/lib/lab-reference";
 import { GENDER_SYMBOL } from "@/lib/labels";
 import { formatThaiDate, getBangkokStartOfDayIso } from "@/lib/utils";
 import type {
@@ -1319,7 +1320,10 @@ export function OpdView() {
                               {Object.keys(json).length > 0 && (
                                 <div className="mb-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
                                   {Object.entries(json).map(([k, v]) => {
-                                    const range = LAB_RANGES[k];
+                                    const range = getMetricRangeForSpecies(
+                                      k,
+                                      selectedVisit.pets?.species
+                                    );
                                     const num = Number(v);
                                     const abnormal =
                                       range != null && (num < range.min || num > range.max);

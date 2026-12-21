@@ -38,6 +38,7 @@ import { PromptPayQr } from "./promptpay-qr";
 import { EstimatePanel } from "./estimate-panel";
 import { ShiftClosingPanel } from "./shift-closing-panel";
 import { RetailPosPanel } from "./retail-pos-panel";
+import { PackagesPanel } from "./packages-panel";
 
 interface PendingVisit extends Visit {
   pets?: Pick<Pet, "id" | "hn_code" | "name"> | null;
@@ -54,7 +55,7 @@ export function BillingView() {
   const configured = isSupabaseConfigured();
   const { settings, currentStaff, activeBranchId, refreshQueueCounts } = useClinic();
   const [activeTab, setActiveTab] = useState<
-    "checkout" | "retail" | "estimates" | "shift" | "cashbook"
+    "checkout" | "retail" | "packages" | "estimates" | "shift" | "cashbook"
   >("checkout");
 
   const [pendingVisits, setPendingVisits] = useState<PendingVisit[]>([]);
@@ -335,6 +336,17 @@ export function BillingView() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab("packages")}
+            className={`min-h-[40px] rounded-[45px] px-4 text-xs font-semibold sm:text-sm ${
+              activeTab === "packages"
+                ? "bg-[#0F766E] text-white"
+                : "text-[#535862] hover:text-[#042130]"
+            }`}
+          >
+            คอร์ส / แพ็กเกจ
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab("estimates")}
             className={`min-h-[40px] rounded-[45px] px-4 text-xs font-semibold sm:text-sm ${
               activeTab === "estimates"
@@ -394,6 +406,9 @@ export function BillingView() {
       {activeTab === "retail" && (
         <RetailPosPanel onCompleted={loadBillingData} />
       )}
+
+      {/* TAB: Prepaid Packages / Course Quota Wallet */}
+      {activeTab === "packages" && <PackagesPanel />}
 
       {/* TAB 1: Checkout */}
       {activeTab === "checkout" && (

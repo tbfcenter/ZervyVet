@@ -593,3 +593,59 @@ export interface WhtCertificate {
   wht_amount: number;
   created_at: string;
 }
+
+export type PackageCategory =
+  | "vaccine"
+  | "grooming"
+  | "boarding"
+  | "therapy"
+  | "checkup"
+  | "other";
+export type WalletStatus = "active" | "exhausted" | "expired" | "cancelled";
+
+export interface ServicePackage {
+  id: string;
+  branch_id?: string | null;
+  name: string;
+  category: PackageCategory;
+  total_credits: number;
+  price: number;
+  validity_days: number;
+  description?: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface PetPackageWallet {
+  id: string;
+  branch_id?: string | null;
+  package_id?: string | null;
+  owner_id: string;
+  pet_id?: string | null;
+  package_name: string;
+  category: PackageCategory;
+  total_credits: number;
+  remaining_credits: number;
+  price_paid: number;
+  payment_method: string;
+  purchased_at: string;
+  expires_at?: string | null;
+  status: WalletStatus;
+  note?: string | null;
+  sold_by?: string | null;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface PackageUsageLog {
+  id: string;
+  wallet_id: string;
+  pet_id?: string | null;
+  visit_id?: string | null;
+  credits_used: number;
+  balance_after: number;
+  note?: string | null;
+  used_by?: string | null;
+  used_at: string;
+}

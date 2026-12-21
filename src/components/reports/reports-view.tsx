@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { buildKhorYorSummary, exportKhorYorExcel } from "@/lib/khoryor-export";
 import { ROLE_LABEL, useClinic } from "@/contexts/clinic-context";
 import { MEMBER_TIER_TH } from "@/lib/labels";
 import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
@@ -60,6 +61,7 @@ type ReportId =
   | "inv_valuation"
   | "inv_expiring"
   | "inv_movements"
+  | "inv_khoryor"
   | "client_ltv"
   | "client_deposit";
 
@@ -96,6 +98,7 @@ const REPORT_CATALOG: ReportDef[] = [
   { id: "dispense_lab", category: "clinical", title: "จ่ายยา & ผล Lab" },
 
   { id: "inv_movements", category: "inventory", title: "เคลื่อนไหวสต็อก / ของติดลบ" },
+  { id: "inv_khoryor", category: "inventory", title: "บัญชี ข.ย. (อย./ปศุสัตว์)" },
   { id: "inv_valuation", category: "inventory", title: "มูลค่าสต็อก (ทุน-ขาย)", adminOnly: true },
   { id: "inv_expiring", category: "inventory", title: "ใกล้หมดอายุ" },
 
@@ -146,7 +149,7 @@ function downloadCsvUtf8Bom(filename: string, headers: string[], rows: string[][
 
 export function ReportsView() {
   const configured = isSupabaseConfigured();
-  const { canSeeCostAndProfit, staffList, commissionRules, branches, activeBranchId } = useClinic();
+  const { settings, canSeeCostAndProfit, staffList, commissionRules, branches, activeBranchId } = useClinic();
 
   const [activeCategory, setActiveCategory] = useState<CategoryKey>(
     canSeeCostAndProfit ? "finance" : "clinical"
@@ -984,6 +987,25 @@ export function ReportsView() {
           ])
         );
         break;
+      case "inv_khoryor": {
+        const kyRows = buildKhorYorSummary(products, movements);
+        downloadCsvUtf8Bom(
+          `KhorYor_${suffix}`,
+          ["SKU", "ชื่อยา/วัคซีน", "ประเภท", "หน่วย", "รับเข้า", "จ่ายออก/หมดอายุ", "รับคืน", "ปรับยอด", "คงเหลือ"],
+          kyRows.map((r) => [
+            r.sku,
+            r.name,
+            r.category,
+            r.unit,
+            String(r.totalIn),
+            String(r.totalOut),
+            String(r.totalReturn),
+            String(r.totalAdjust),
+            String(r.currentStock),
+          ])
+        );
+        break;
+      }
       case "inv_expiring":
         downloadCsvUtf8Bom(
           `expiring_batches_${endDate}.csv`,
@@ -1950,6 +1972,103 @@ export function ReportsView() {
                 </div>
               </div>
             )}
+
+            {/* 11.5 Regulatory Khor Yor Controlled-Drug Register */}
+            {activeReport === "inv_khoryor" && (() => {
+              const kyRows = buildKhorYorSummary(products, movements);
+              return (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-4">
+                    <div>
+                      <p className="text-sm font-bold text-[#0F766E]">
+                        บัญชีรับ-จ่ายยาควบคุม / วัคซีนและเวชภัณฑ์ (แบบ ข.ย.)
+                      </p>
+                      <p className="text-xs text-[#535862]">
+                        สรุปยอดรับเข้า จ่ายออก รับคืน ปรับยอด และคงเหลือ พร้อมชีตรายละเอียดเคลื่อนไหวรายวันสำหรับส่งตรวจ อย./ปศุสัตว์
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={async () => {
+                        try {
+                          await exportKhorYorExcel({
+                            settings,
+                            startDate,
+                            endDate,
+                            products,
+                            movements,
+                          });
+                          toast.success("ดาวน์โหลดไฟล์ Excel บัญชี ข.ย. เรียบร้อยแล้ว");
+                        } catch (err) {
+                          toast.error(
+                            err instanceof Error
+                              ? err.message
+                              : "ส่งออกไฟล์ Excel ข.ย. ไม่สำเร็จ"
+                          );
+                        }
+                      }}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      ส่งออก Excel (.xlsx)
+                    </Button>
+                  </div>
+
+                  {kyRows.length === 0 ? (
+                    <p className="py-8 text-center text-sm text-[#666666]">
+                      ยังไม่มีรายการยา/วัคซีนที่ติดตามสต็อก
+                    </p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-sm">
+                        <thead>
+                          <tr className="border-b border-[#E5E5E5] text-xs text-[#666666]">
+                            <th className="pb-2 pr-3">รหัส</th>
+                            <th className="pb-2 pr-3">ชื่อยา / วัคซีน</th>
+                            <th className="pb-2 pr-3">ประเภท</th>
+                            <th className="pb-2 pr-3 text-right">รับเข้า</th>
+                            <th className="pb-2 pr-3 text-right">จ่ายออก</th>
+                            <th className="pb-2 pr-3 text-right">รับคืน</th>
+                            <th className="pb-2 pr-3 text-right">ปรับยอด</th>
+                            <th className="pb-2 text-right">คงเหลือ</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E5E5E5]">
+                          {kyRows.map((r) => (
+                            <tr key={r.productId}>
+                              <td className="py-2.5 pr-3 font-mono text-xs text-[#535862]">
+                                {r.sku}
+                              </td>
+                              <td className="py-2.5 pr-3 font-semibold text-[#042130]">
+                                {r.name}
+                              </td>
+                              <td className="py-2.5 pr-3 text-xs text-[#535862]">
+                                {r.category}
+                              </td>
+                              <td className="py-2.5 pr-3 text-right text-emerald-700 font-semibold">
+                                +{r.totalIn}
+                              </td>
+                              <td className="py-2.5 pr-3 text-right text-red-700 font-semibold">
+                                -{r.totalOut}
+                              </td>
+                              <td className="py-2.5 pr-3 text-right text-[#0F766E]">
+                                {r.totalReturn}
+                              </td>
+                              <td className="py-2.5 pr-3 text-right text-[#535862]">
+                                {r.totalAdjust}
+                              </td>
+                              <td className="py-2.5 text-right font-bold text-[#042130]">
+                                {r.currentStock} {r.unit}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 12. Expiring Stock */}
             {activeReport === "inv_expiring" && (

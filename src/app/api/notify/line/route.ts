@@ -4,12 +4,14 @@ interface LineNotifyRequest {
   lineUserId?: string;
   recipientLabel?: string;
   message: string;
+  flexAltText?: string;
+  flexContents?: Record<string, unknown>;
 }
 
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as LineNotifyRequest;
-    if (!body.message?.trim()) {
+    if (!body.message?.trim() && !body.flexContents) {
       return NextResponse.json(
         { ok: false, error: "กรุณาระบุข้อความแจ้งเตือน" },
         { status: 400 }
@@ -28,6 +30,16 @@ export async function POST(request: Request) {
       });
     }
 
+    const messages = body.flexContents
+      ? [
+          {
+            type: "flex",
+            altText: body.flexAltText || body.message || "แจ้งเตือนจากคลินิก",
+            contents: body.flexContents,
+          },
+        ]
+      : [{ type: "text", text: body.message }];
+
     const res = await fetch("https://api.line.me/v2/bot/message/push", {
       method: "POST",
       headers: {
@@ -36,7 +48,7 @@ export async function POST(request: Request) {
       },
       body: JSON.stringify({
         to: body.lineUserId,
-        messages: [{ type: "text", text: body.message }],
+        messages,
       }),
     });
 
