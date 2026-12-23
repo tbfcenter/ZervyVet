@@ -66,40 +66,155 @@ function playSoftChime() {
         .webkitAudioContext;
     if (!AudioCtx) return;
     const ctx = new AudioCtx();
-    const notes = [523.25, 659.25, 783.99];
-    notes.forEach((freq, idx) => {
+    // Warm hospital 2-tone bell (E5 -> G#5 with gentle harmonic overtone)
+    const tones = [
+      { freq: 659.25, time: 0.0, dur: 0.55, vol: 0.09 },
+      { freq: 830.61, time: 0.22, dur: 0.72, vol: 0.085 },
+      { freq: 1318.5, time: 0.0, dur: 0.28, vol: 0.018 },
+      { freq: 1661.22, time: 0.22, dur: 0.32, vol: 0.016 },
+    ];
+    for (const t of tones) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = "sine";
-      osc.frequency.value = freq;
-      gain.gain.setValueAtTime(0.0001, ctx.currentTime + idx * 0.14);
-      gain.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + idx * 0.14 + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + idx * 0.14 + 0.35);
+      osc.frequency.value = t.freq;
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime + t.time);
+      gain.gain.exponentialRampToValueAtTime(t.vol, ctx.currentTime + t.time + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t.time + t.dur);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(ctx.currentTime + idx * 0.14);
-      osc.stop(ctx.currentTime + idx * 0.14 + 0.38);
-    });
+      osc.start(ctx.currentTime + t.time);
+      osc.stop(ctx.currentTime + t.time + t.dur + 0.05);
+    }
   } catch {
     // ignore audio block
   }
 }
 
-function speakThaiCall(text: string) {
-  if (typeof window === "undefined") return;
-  playSoftChime();
-  if (!("speechSynthesis" in window)) return;
-  window.setTimeout(() => {
+type VoiceLangMode = "both" | "th" | "en";
+
+interface CallAnnouncement {
+  th: string;
+  en: string;
+  banner: string;
+}
+
+function pickBestVoice(lang: "th" | "en"): SpeechSynthesisVoice | null {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+
+  const preferred =
+    lang === "th"
+      ? [
+          /premwadee.*natural/i,
+          /niwat.*natural/i,
+          /premwadee/i,
+          /google.*thai|google.*ภาษาไทย/i,
+          /kanya/i,
+          /achara/i,
+          /th-th/i,
+          /^th/i,
+        ]
+      : [
+          /aria.*natural/i,
+          /jenny.*natural/i,
+          /ava.*natural/i,
+          /sonia.*natural/i,
+          /libby.*natural/i,
+          /google us english|google uk english female/i,
+          /samantha|karen|moira/i,
+          /en-us/i,
+          /^en/i,
+        ];
+
+  for (const pat of preferred) {
+    const found = voices.find((v) => pat.test(v.name) || pat.test(v.lang));
+    if (found) return found;
+  }
+  return null;
+}
+
+function speakLocalUtterance(text: string, lang: "th" | "en"): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      resolve();
+      return;
+    }
     try {
-      window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = "th-TH";
-      utter.rate = 0.92;
+      const voice = pickBestVoice(lang);
+      if (voice) utter.voice = voice;
+      utter.lang = lang === "th" ? "th-TH" : "en-US";
+      utter.rate = lang === "th" ? 0.94 : 0.95;
+      utter.pitch = 1.03;
+      utter.onend = () => resolve();
+      utter.onerror = () => resolve();
       window.speechSynthesis.speak(utter);
     } catch {
-      // ignore TTS error
+      resolve();
     }
-  }, 480);
+  });
+}
+
+async function speakNeuralOrBrowser(text: string, lang: "th" | "en"): Promise<void> {
+  try {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, lang }),
+    });
+    if (res.status === 200) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      await new Promise<void>((resolve) => {
+        const audio = new Audio(url);
+        audio.onended = () => {
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        audio.onerror = () => {
+          URL.revokeObjectURL(url);
+          resolve();
+        };
+        void audio.play().catch(() => {
+          URL.revokeObjectURL(url);
+          resolve();
+        });
+      });
+      return;
+    }
+  } catch {
+    // silently fall back to ranked browser neural voice
+  }
+  await speakLocalUtterance(text, lang);
+}
+
+let activeAnnouncementQueue: Promise<void> = Promise.resolve();
+
+function speakBilingualCall(ann: CallAnnouncement, mode: VoiceLangMode) {
+  if (typeof window === "undefined") return;
+  activeAnnouncementQueue = activeAnnouncementQueue.then(async () => {
+    window.speechSynthesis?.cancel();
+    playSoftChime();
+    await new Promise((r) => window.setTimeout(r, 620));
+
+    if (mode === "th" || mode === "both") {
+      await speakNeuralOrBrowser(ann.th, "th");
+    }
+    if (mode === "both") {
+      await new Promise((r) => window.setTimeout(r, 420));
+    }
+    if (mode === "en" || mode === "both") {
+      await speakNeuralOrBrowser(ann.en, "en");
+    }
+  });
+}
+
+function ownerToEnLabel(thLabel?: string): string {
+  const clean = (thLabel ?? "").trim();
+  if (!clean) return "";
+  return clean.replace(/^คุณ\s*/, "Khun ");
 }
 
 function shortQueueCode(queueNo: string): string {
@@ -121,6 +236,8 @@ function QueueTvContent() {
   const [nowStr, setNowStr] = useState("");
   const [dateStr, setDateStr] = useState("");
   const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [voiceMode, setVoiceMode] = useState<VoiceLangMode>("both");
+  const [activeVoiceHint, setActiveVoiceHint] = useState<string>("");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [latestBanner, setLatestBanner] = useState<string | null>(null);
   const [syncOk, setSyncOk] = useState(true);
@@ -128,6 +245,26 @@ function QueueTvContent() {
   const prevStatusRef = useRef<Map<string, string> | null>(null);
   const voiceEnabledRef = useRef(false);
   voiceEnabledRef.current = voiceEnabled;
+  const voiceModeRef = useRef<VoiceLangMode>("both");
+  voiceModeRef.current = voiceMode;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    const updateHint = () => {
+      const th = pickBestVoice("th");
+      const en = pickBestVoice("en");
+      const parts = [
+        th ? `TH: ${th.name}` : "",
+        en ? `EN: ${en.name}` : "",
+      ].filter(Boolean);
+      setActiveVoiceHint(parts.join(" · "));
+    };
+    updateHint();
+    window.speechSynthesis.onvoiceschanged = updateHint;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
 
   // Live Bangkok clock
   useEffect(() => {
@@ -270,44 +407,55 @@ function QueueTvContent() {
         setSyncOk(!vRes.error && !gRes.error);
       }
 
-      // Detect queue transitions to trigger voice call banner
+      // Detect queue status changes AND recalls (updated_at bumped)
       const nextStatusMap = new Map<string, string>();
-      const announcements: string[] = [];
+      const announcements: CallAnnouncement[] = [];
 
       for (const row of nextOpd) {
-        nextStatusMap.set(`opd:${row.id}`, row.status);
-        const prev = prevStatusRef.current?.get(`opd:${row.id}`);
-        if (prev && prev !== row.status) {
-          if (row.status === "in_progress") {
-            announcements.push(
-              `เชิญน้อง ${row.pet_name} ${row.owner_label ?? ""} เข้าห้องตรวจค่ะ`
-            );
+        const stamp = `${row.status}|${row.updated_at ?? ""}`;
+        nextStatusMap.set(`opd:${row.id}`, stamp);
+        const prevRaw = prevStatusRef.current?.get(`opd:${row.id}`);
+        if (prevRaw && prevRaw !== stamp) {
+          const prevStatus = prevRaw.split("|")[0];
+          const isRecall = prevStatus === row.status && row.status === "in_progress";
+          const ownerEn = ownerToEnLabel(row.owner_label);
+          if (row.status === "in_progress" || isRecall) {
+            announcements.push({
+              th: `ขอเชิญน้อง ${row.pet_name}${row.owner_label ? `, ของ${row.owner_label}` : ""}, เข้าห้องตรวจได้เลยค่ะ`,
+              en: `Now calling ${row.pet_name}${ownerEn ? `, with ${ownerEn}` : ""}, please proceed to the examination room.`,
+              banner: `เชิญน้อง${row.pet_name} ${row.owner_label ?? ""} เข้าห้องตรวจ · Please proceed to Exam Room`,
+            });
           } else if (row.status === "ready_for_payment") {
-            announcements.push(
-              `เชิญเจ้าของน้อง ${row.pet_name} ติดต่อรับยาและชำระเงินที่เคาน์เตอร์ค่ะ`
-            );
+            announcements.push({
+              th: `ขอเชิญเจ้าของน้อง ${row.pet_name}, ติดต่อรับยาและชำระเงินที่เคาน์เตอร์ได้เลยค่ะ`,
+              en: `${row.pet_name} is ready for medication pickup and checkout at the counter.`,
+              banner: `เชิญเจ้าของน้อง${row.pet_name} รับยา/ชำระเงิน · Ready for Checkout`,
+            });
           }
         }
       }
       for (const row of nextGroom) {
-        nextStatusMap.set(`g:${row.id}`, row.status);
+        const stamp = `${row.status}`;
+        nextStatusMap.set(`g:${row.id}`, stamp);
         const prev = prevStatusRef.current?.get(`g:${row.id}`);
-        if (prev && prev !== row.status && row.status === "ready") {
-          announcements.push(
-            `น้อง ${row.pet_name} อาบน้ำตัดขนเสร็จเรียบร้อยแล้ว เชิญรับน้องกลับบ้านค่ะ`
-          );
+        if (prev && prev !== stamp && row.status === "ready") {
+          announcements.push({
+            th: `น้อง ${row.pet_name} อาบน้ำตัดขนเสร็จเรียบร้อยแล้วค่ะ, เชิญรับน้องกลับบ้านได้เลยค่ะ`,
+            en: `${row.pet_name}'s grooming is complete, and ready for pickup.`,
+            banner: `น้อง${row.pet_name} อาบน้ำตัดขนเสร็จแล้ว · Ready for Pickup`,
+          });
         }
       }
 
       prevStatusRef.current = nextStatusMap;
       if (announcements.length > 0) {
-        setLatestBanner(announcements[0]);
+        setLatestBanner(announcements[0].banner);
         if (voiceEnabledRef.current) {
-          speakThaiCall(announcements[0]);
+          speakBilingualCall(announcements[0], voiceModeRef.current);
         }
         window.setTimeout(() => {
-          setLatestBanner((cur) => (cur === announcements[0] ? null : cur));
-        }, 9000);
+          setLatestBanner((cur) => (cur === announcements[0].banner ? null : cur));
+        }, 10000);
       }
 
       if (nextClinic) setClinic(nextClinic);
@@ -343,7 +491,14 @@ function QueueTvContent() {
     const next = !voiceEnabled;
     setVoiceEnabled(next);
     if (next) {
-      speakThaiCall("เปิดระบบเสียงเรียกคิวอัตโนมัติแล้วค่ะ");
+      speakBilingualCall(
+        {
+          th: "เปิดระบบเสียงเรียกคิวอัตโนมัติเรียบร้อยแล้วค่ะ",
+          en: "Queue voice announcement is now enabled.",
+          banner: "เปิดระบบเสียงเรียกคิวแล้ว · Voice Enabled",
+        },
+        voiceMode
+      );
     }
   }
 
@@ -400,7 +555,35 @@ function QueueTvContent() {
             <p className="text-xs text-slate-300 lg:text-sm">{dateStr}</p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Voice Language Mode Switcher */}
+            <div
+              className="inline-flex rounded-full border border-white/20 bg-white/10 p-0.5 text-[11px] font-semibold"
+              role="group"
+              aria-label="เลือกภาษาเสียงเรียกคิว"
+            >
+              {(
+                [
+                  { id: "both", label: "TH+EN" },
+                  { id: "th", label: "TH" },
+                  { id: "en", label: "EN" },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setVoiceMode(m.id)}
+                  className={`rounded-full px-2.5 py-1.5 transition-colors ${
+                    voiceMode === m.id
+                      ? "bg-teal-400 text-[#042130]"
+                      : "text-slate-200 hover:bg-white/10"
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
             <button
               type="button"
               onClick={toggleVoice}
@@ -409,7 +592,7 @@ function QueueTvContent() {
                   ? "border-emerald-400 bg-emerald-500/20 text-emerald-200"
                   : "border-white/20 bg-white/10 text-slate-200 hover:bg-white/15"
               }`}
-              title="เปิด/ปิดเสียงเรียกคิวภาษาไทย"
+              title={activeVoiceHint || "เปิด/ปิดเสียงเรียกคิวภาษาไทยและอังกฤษ"}
             >
               {voiceEnabled ? (
                 <Volume2 className="h-4 w-4" />

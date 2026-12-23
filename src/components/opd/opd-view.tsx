@@ -25,6 +25,7 @@ import {
   Thermometer,
   Trash2,
   Tv,
+  Volume2,
   Wifi,
   WifiOff,
   X,
@@ -177,6 +178,7 @@ export function OpdView() {
 
   const [loading, setLoading] = useState<boolean>(configured);
   const [saving, setSaving] = useState(false);
+  const [callingVisitId, setCallingVisitId] = useState<string | null>(null);
   const [admitting, setAdmitting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [consentOpen, setConsentOpen] = useState(false);
@@ -468,6 +470,49 @@ export function OpdView() {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedVisitDbId, currentStaff.full_name]);
+
+  /**
+   * Call / Recall a patient directly onto the /queue-tv Smart TV BEFORE saving SOAP notes.
+   * Transitions waiting -> in_progress and always bumps updated_at so recall re-announces.
+   */
+  async function handleCallQueue(visit: VisitWithRelations) {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    setCallingVisitId(visit.id);
+    try {
+      const targetStatus =
+        visit.status === "waiting" ? "in_progress" : visit.status;
+
+      const { error: err } = await supabase
+        .from("visits")
+        .update({
+          status: targetStatus,
+          vet_staff_id: currentStaff.id.startsWith("local-")
+            ? (visit.vet_staff_id ?? null)
+            : currentStaff.id,
+          vet_name: vetName.trim() || visit.vet_name || currentStaff.full_name,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", visit.id);
+
+      if (err) throw new Error(err.message);
+
+      setSelectedVisitId(visit.id);
+      toast.success(
+        visit.status === "waiting"
+          ? `เรียกคิวน้อง${visit.pets?.name ?? ""} เข้าห้องตรวจแล้ว (แจ้งบนจอ TV)`
+          : visit.status === "ready_for_payment"
+            ? `เรียกเจ้าของน้อง${visit.pets?.name ?? ""} รับยา/ชำระเงินซ้ำแล้ว`
+            : `เรียกซ้ำน้อง${visit.pets?.name ?? ""} บนจอ TV แล้ว`
+      );
+      await Promise.all([loadQueue(true), refreshQueueCounts()]);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "เรียกคิวไม่สำเร็จ");
+    } finally {
+      setCallingVisitId(null);
+    }
+  }
 
   async function saveExam(goToRx = false) {
     const supabase = getSupabaseClient();
@@ -866,9 +911,32 @@ export function OpdView() {
                         {visit.visit_no} · {visit.owners?.full_name ?? "-"}
                       </p>
                     </div>
-                    <Badge tone={visit.status === "in_progress" ? "brand" : "neutral"}>
-                      {STATUS_LABEL[visit.status] ?? visit.status}
-                    </Badge>
+                    <div className="flex shrink-0 flex-col items-end gap-1.5">
+                      <Badge tone={visit.status === "in_progress" ? "brand" : "neutral"}>
+                        {STATUS_LABEL[visit.status] ?? visit.status}
+                      </Badge>
+                      {visit.status === "waiting" && (
+                        <span
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleCallQueue(visit);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void handleCallQueue(visit);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#0F766E] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#115E59]"
+                        >
+                          <Volume2 className="h-3 w-3" />
+                          {callingVisitId === visit.id ? "กำลังเรียก..." : "เรียกคิว"}
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })
@@ -936,6 +1004,22 @@ export function OpdView() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {selectedVisit.status !== "billed" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={callingVisitId === selectedVisit.id}
+                        onClick={() => void handleCallQueue(selectedVisit)}
+                        className="bg-[#0F766E] text-white hover:bg-[#115E59]"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" />
+                        {callingVisitId === selectedVisit.id
+                          ? "กำลังเรียก..."
+                          : selectedVisit.status === "waiting"
+                            ? "เรียกคิวเข้าห้องตรวจ"
+                            : "เรียกซ้ำบนจอ TV"}
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="outline"
