@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SRC_ROOT = path.resolve(process.cwd(), "src");
 
@@ -26,7 +26,7 @@ export async function resolve(specifier, context, nextResolve) {
   }
   if (specifier.startsWith("./") || specifier.startsWith("../")) {
     const parentPath = context.parentURL
-      ? path.dirname(new URL(context.parentURL).pathname)
+      ? path.dirname(fileURLToPath(context.parentURL))
       : process.cwd();
     const resolved = tryResolveTs(path.resolve(parentPath, specifier));
     if (resolved) return { url: resolved, shortCircuit: true };

@@ -306,7 +306,8 @@ begin
     values
       (v_br_hq, 'G-DEMO-01', v_pet1, v_own1, v_st_groom, 'คุณต้น (ช่างอาบน้ำ)', 'อาบน้ำ-เป่าขน + ตัดแต่งหน้ากลม', 'ระวังบริเวณใบหู', 450, false, 'ready'),
       (v_br_hq, 'G-DEMO-02', v_pet3, v_own2, v_st_groom, 'คุณต้น (ช่างอาบน้ำ)', 'อาบน้ำสูตรลดขนร่วง + แพ็กเกจสปาโอโซน', null, 550, false, 'bathing'),
-      (v_br_hq, 'G-DEMO-03', v_pet2, v_own1, v_st_groom, 'คุณต้น (ช่างอาบน้ำ)', 'อาบน้ำแมวขนยาว + ตัดเล็บ', 'ขี้ตกใจ ใช้ผ้าห่อเบาๆ', 400, false, 'waiting');
+      (v_br_hq, 'G-DEMO-03', v_pet2, v_own1, v_st_groom, 'คุณต้น (ช่างอาบน้ำ)', 'อาบน้ำแมวขนยาว + ตัดเล็บ', 'ขี้ตกใจ ใช้ผ้าห่อเบาๆ', 400, false, 'waiting'),
+      (v_br_hq, 'G-DEMO-04', v_pet4, v_own3, v_st_groom, 'คุณต้น (ช่างอาบน้ำ)', 'เป่าขนแห้ง + แปรงสังกะตัง + ตัดเล็บ', 'เปิดไดร์ลมเบา', 300, false, 'drying');
   end if;
 
   -- 15. สัตว์ป่วยใน IPD + บันทึกส่งเวร (IPD Admissions & Care Logs)
@@ -324,11 +325,53 @@ begin
       (v_adm1, 'afternoon', 38.4, 128, 26, 'กินอาหารเปียกได้ครึ่งถ้วย', 'ปกติ', 'ถ่ายเป็นก้อนนิ่ม', 'ให้ IV Fluid ต่อเนื่อง', 'อาการดีขึ้นมาก พร้อมประเมินกลับบ้านพรุ่งนี้', 'น.สพ.ณัฐวุฒิ');
   end if;
 
-  -- 16. ผลตรวจ Lab (CBC ผิดปกติ + เคมีเลือด)
-  if not exists (select 1 from public.lab_results where visit_id = v_vis_prog) then
-    insert into public.lab_results (visit_id, pet_id, lab_type, results_json, summary)
+  -- 16. ผลตรวจ Lab (CBC + เคมีเลือดหลายวันสำหรับกราฟแนวโน้มสุนัข/แมว + ภาพ X-Ray ตัวอย่าง)
+  if not exists (select 1 from public.lab_results where visit_id = v_vis_prog and lab_type = 'cbc') then
+    insert into public.lab_results (visit_id, pet_id, lab_type, results_json, summary, performed_at)
     values
-      (v_vis_prog, v_pet1, 'cbc', '{"WBC": 19.4, "HCT": 41, "PLT": 260, "BUN": 18, "CREA": 1.1, "ALT": 48}'::jsonb, 'ค่าเม็ดเลือดขาว (WBC) สูงกว่าเกณฑ์ปกติ บ่งชี้ภาวะอักเสบ/ติดเชื้อ');
+      (v_vis_prog, v_pet1, 'cbc', '{"WBC": 19.4, "HCT": 41, "PLT": 260, "BUN": 18, "CREA": 1.1, "ALT": 48}'::jsonb, 'ค่าเม็ดเลือดขาว (WBC) สูงกว่าเกณฑ์ปกติ บ่งชี้ภาวะอักเสบ/ติดเชื้อ', now());
+  end if;
+
+  if not exists (select 1 from public.lab_results where pet_id = v_pet1 and lab_type = 'chemistry') then
+    insert into public.lab_results (visit_id, pet_id, lab_type, results_json, summary, performed_at)
+    values
+      (v_vis_billed, v_pet1, 'chemistry', '{"WBC": 11.2, "HCT": 44, "PLT": 310, "BUN": 16, "CREA": 1.0, "ALT": 42, "ALP": 88, "GLU": 96}'::jsonb, 'ผลตรวจสุขภาพประจำปี ค่าตับ-ไตปกติทั้งหมด', now() - interval '30 days'),
+      (v_vis_billed, v_pet1, 'chemistry', '{"WBC": 14.8, "HCT": 42, "PLT": 285, "BUN": 21, "CREA": 1.5, "ALT": 138, "ALP": 120, "GLU": 112}'::jsonb, 'ค่า ALT สูงขึ้นเล็กน้อย นัดติดตามผลซ้ำ', now() - interval '14 days');
+  end if;
+
+  if not exists (select 1 from public.lab_results where pet_id = v_pet1 and lab_type = 'xray') then
+    insert into public.lab_results (visit_id, pet_id, lab_type, results_json, summary, attachment_url, performed_at)
+    values (
+      v_vis_prog,
+      v_pet1,
+      'xray',
+      '{}'::jsonb,
+      'ภาพรังสีช่องอก (Lateral Thorax) ตัวอย่างสำหรับทดลองปรับแสง/คอนทราสต์/กลับสี/ไม้บรรทัด',
+      'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20800%20600%22%3E%3Cdefs%3E%3CradialGradient%20id%3D%22lung%22%20cx%3D%2250%25%22%20cy%3D%2248%25%22%20r%3D%2242%25%22%3E%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%23475569%22%2F%3E%3Cstop%20offset%3D%2255%25%22%20stop-color%3D%22%231e293b%22%2F%3E%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%23020617%22%2F%3E%3C%2FradialGradient%3E%3C%2Fdefs%3E%3Crect%20width%3D%22800%22%20height%3D%22600%22%20fill%3D%22%23020617%22%2F%3E%3Cellipse%20cx%3D%22400%22%20cy%3D%22300%22%20rx%3D%22270%22%20ry%3D%22170%22%20fill%3D%22url(%23lung)%22%2F%3E%3Cpath%20d%3D%22M170%20235%20Q400%20195%20630%20245%22%20fill%3D%22none%22%20stroke%3D%22%23e2e8f0%22%20stroke-width%3D%2216%22%20stroke-opacity%3D%220.65%22%2F%3E%3Cg%20stroke%3D%22%23cbd5e1%22%20stroke-width%3D%227%22%20stroke-opacity%3D%220.42%22%20fill%3D%22none%22%3E%3Cpath%20d%3D%22M240%20225%20Q260%20340%20290%20410%22%2F%3E%3Cpath%20d%3D%22M290%20218%20Q312%20342%20342%20416%22%2F%3E%3Cpath%20d%3D%22M340%20214%20Q364%20340%20392%20420%22%2F%3E%3Cpath%20d%3D%22M390%20212%20Q412%20338%20438%20416%22%2F%3E%3Cpath%20d%3D%22M440%20214%20Q460%20334%20486%20408%22%2F%3E%3Cpath%20d%3D%22M490%20218%20Q508%20328%20534%20396%22%2F%3E%3C%2Fg%3E%3Cellipse%20cx%3D%22390%22%20cy%3D%22345%22%20rx%3D%2268%22%20ry%3D%2278%22%20fill%3D%22%23e2e8f0%22%20fill-opacity%3D%220.32%22%2F%3E%3Ctext%20x%3D%2228%22%20y%3D%2242%22%20fill%3D%22%2394a3b8%22%20font-family%3D%22monospace%22%20font-size%3D%2218%22%3EZERVY%20VET%20DEMO%20%7C%20LAT%20THORAX%20X-RAY%3C%2Ftext%3E%3Ctext%20x%3D%2228%22%20y%3D%2268%22%20fill%3D%22%235eead4%22%20font-family%3D%22monospace%22%20font-size%3D%2215%22%3EHN-0001%20MALI%20%7C%204.5kg%20%7C%20kVp%2064%20mAs%204.0%3C%2Ftext%3E%3Ctext%20x%3D%22720%22%20y%3D%22560%22%20fill%3D%22%23f8fafc%22%20font-family%3D%22monospace%22%20font-size%3D%2228%22%20font-weight%3D%22bold%22%3ER%3C%2Ftext%3E%3C%2Fsvg%3E',
+      now()
+    );
+  end if;
+
+  if not exists (select 1 from public.lab_results where pet_id = v_pet2) then
+    insert into public.lab_results (visit_id, pet_id, lab_type, results_json, summary, performed_at)
+    values
+      (v_vis_ipd, v_pet2, 'chemistry', '{"BUN": 42, "CREA": 2.9, "SDMA": 18, "GLU": 128, "TP": 8.6, "ALB": 3.4}'::jsonb, 'แมวมีภาวะขาดน้ำ ค่าไต BUN/CREA/SDMA สูงกว่าเกณฑ์ปกติ', now() - interval '2 days'),
+      (v_vis_ipd, v_pet2, 'chemistry', '{"BUN": 31, "CREA": 2.1, "SDMA": 13, "GLU": 108, "TP": 7.4, "ALB": 3.2}'::jsonb, 'หลังให้น้ำเกลือ 24 ชม. ค่าไตลดลงกลับเข้าสู่เกณฑ์ปกติของแมว', now());
+  end if;
+
+  -- 16.1 ใบยินยอมการผ่าตัดตัวอย่าง (Consent Forms)
+  if v_vis_prog is not null and not exists (select 1 from public.consent_forms where visit_id = v_vis_prog) then
+    insert into public.consent_forms (visit_id, pet_id, owner_id, form_type, title, terms_text, signer_name, signature_data_url)
+    values (
+      v_vis_prog,
+      v_pet1,
+      v_own1,
+      'surgery',
+      'หนังสือยินยอมให้ทำการผ่าตัดและวางยาสลบ',
+      'ข้าพเจ้าในฐานะเจ้าของสัตว์ ยินยอมให้สัตวแพทย์ดำเนินการรักษาและวางยาสลบตามความจำเป็น',
+      'คุณสมชาย ใจดี',
+      'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20260%2080%22%3E%3Cpath%20d%3D%22M18%2058%20C32%2020%2C%2048%2018%2C%2044%2048%20C42%2062%2C%2062%2028%2C%2076%2044%20C84%2054%2C%2096%2030%2C%20112%2042%20C128%2054%2C%20144%2022%2C%20162%2042%20C178%2056%2C%20205%2034%2C%20242%2044%22%20fill%3D%22none%22%20stroke%3D%22%23042130%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E'
+    );
   end if;
 
   -- 17. ประวัติวัคซีน (Vaccine Records - ใช้โชว์ในรายงานวัคซีนครบกำหนดและ /portal/HN-0001)
@@ -420,6 +463,55 @@ begin
     (v_br_hq, 'WHT-DEMO-001', current_date, 'pnd3', 'สพ.ญ.พิมพ์ชนก วงศ์สุวรรณ', '1100800543210', '55/2 ถ.พระราม 9 กรุงเทพฯ', 'ค่าวิชาชีพอิสระ (สัตวแพทย์พาร์ตไทม์)', 6000, 3, 180),
     (v_br_hq, 'WHT-DEMO-002', current_date - 1, 'pnd53', 'บจก. เอ็นพี แอร์แอนด์เซอร์วิส', '0105560012345', '77 ถ.สุขุมวิท กรุงเทพฯ', 'ค่าจ้างบริการล้างและซ่อมบำรุงเครื่องปรับอากาศ', 3000, 3, 90)
   on conflict (cert_no) do nothing;
+
+  -- 22.1 สติ๊กเกอร์วัคซีนตัวอย่าง + แพ็กเกจ/คอร์สเติมล่วงหน้า (Phase 3, เช็กตารางก่อนใส่เพื่อรันได้ปลอดภัย)
+  if v_vis_billed is not null and not exists (select 1 from public.visit_attachments where visit_id = v_vis_billed and caption like 'สติ๊กเกอร์วัคซีน%') then
+    insert into public.visit_attachments (visit_id, file_url, file_type, caption)
+    values (
+      v_vis_billed,
+      'data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20320%20140%22%3E%3Crect%20width%3D%22320%22%20height%3D%22140%22%20rx%3D%2214%22%20fill%3D%22%23042130%22%2F%3E%3Crect%20x%3D%2210%22%20y%3D%2210%22%20width%3D%22300%22%20height%3D%22120%22%20rx%3D%2210%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%2210%22%20y%3D%2210%22%20width%3D%22300%22%20height%3D%2236%22%20rx%3D%2210%22%20fill%3D%22%230F766E%22%2F%3E%3Ctext%20x%3D%2224%22%20y%3D%2234%22%20fill%3D%22%23FFFFFF%22%20font-family%3D%22sans-serif%22%20font-size%3D%2216%22%20font-weight%3D%22bold%22%3EDHPPi%2FL%205-Way%20Vaccine%3C%2Ftext%3E%3Ctext%20x%3D%2224%22%20y%3D%2272%22%20fill%3D%22%23042130%22%20font-family%3D%22sans-serif%22%20font-size%3D%2215%22%20font-weight%3D%22bold%22%3ELOT%3A%20LOT-VAC-2501%3C%2Ftext%3E%3Ctext%20x%3D%2224%22%20y%3D%2296%22%20fill%3D%22%23535862%22%20font-family%3D%22sans-serif%22%20font-size%3D%2213%22%3EEXP%3A%202027-06-30%20%7C%201%20Dose%20SC%3C%2Ftext%3E%3C%2Fsvg%3E',
+      'photo',
+      'สติ๊กเกอร์วัคซีนรวมสุนัข 5 โรค (LOT-VAC-2501)'
+    );
+  end if;
+
+  if to_regclass('public.service_packages') is not null then
+    if not exists (select 1 from public.service_packages where name = 'คอร์สอาบน้ำ-ตัดขนสุดคุ้ม (10 ครั้ง)') then
+      insert into public.service_packages (branch_id, name, category, total_credits, price, validity_days, description, is_active)
+      values
+        (v_br_hq, 'คอร์สอาบน้ำ-ตัดขนสุดคุ้ม (10 ครั้ง)', 'grooming', 10, 3900, 365, 'เฉลี่ยครั้งละ 390 บาท ใช้ได้ทั้งสุนัขเล็กและกลาง', true),
+        (v_br_hq, 'แพ็กเกจวัคซีนลูกสุนัขครบปี (4 เข็ม)', 'vaccine', 4, 1500, 365, 'รวมตรวจร่างกายก่อนฉีดทุกครั้ง', true),
+        (v_br_hq, 'คอร์สฝากเลี้ยงรายวัน (5 คืน)', 'boarding', 5, 1600, 180, 'ห้องปรับอากาศแยกโซนสุนัข/แมว', true);
+    end if;
+
+    if not exists (select 1 from public.pet_package_wallets where owner_id = v_own1 and package_name = 'คอร์สอาบน้ำ-ตัดขนสุดคุ้ม (10 ครั้ง)') then
+      insert into public.pet_package_wallets (branch_id, package_id, owner_id, pet_id, package_name, category, total_credits, remaining_credits, price_paid, payment_method, expires_at, status, note, sold_by)
+      values (
+        v_br_hq,
+        (select id from public.service_packages where name = 'คอร์สอาบน้ำ-ตัดขนสุดคุ้ม (10 ครั้ง)' limit 1),
+        v_own1,
+        v_pet1,
+        'คอร์สอาบน้ำ-ตัดขนสุดคุ้ม (10 ครั้ง)',
+        'grooming',
+        10,
+        7,
+        3900,
+        'transfer',
+        current_date + 325,
+        'active',
+        'ใช้ไปแล้ว 3 ครั้ง ล่าสุดตัดทรงหน้ากลม',
+        'คุณพลอย (เคาน์เตอร์)'
+      );
+    end if;
+  end if;
+
+  -- 22.2 ประวัติแจ้งเตือน LINE ตัวอย่าง (Notification Logs)
+  if not exists (select 1 from public.notification_logs where ref_type = 'appointment_auto') then
+    insert into public.notification_logs (channel, recipient, message, ref_type, status)
+    values
+      ('line', 'คุณสมชาย ใจดี', 'แจ้งเตือนนัดหมาย: น้องมะลิ ติดตามอาการไข้วันนี้ เวลา 14:00 น.', 'appointment_auto', 'sent'),
+      ('line', 'คุณสุนิสา รักสัตว์', 'แจ้งเตือนอาบน้ำ-ตัดขน: น้องถุงทอง มีนัดวันนี้ เวลา 16:00 น.', 'appointment_auto', 'sent');
+  end if;
 
   -- 22. บันทึกประวัติการใช้งาน (Audit Logs)
   if not exists (select 1 from public.audit_logs where action = 'demo_seed') then

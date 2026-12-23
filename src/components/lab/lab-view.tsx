@@ -8,8 +8,12 @@ import {
   Plus,
   Search,
   Upload,
+  Webhook,
   X,
   ZoomIn,
+  Copy,
+  Check,
+  MonitorUp,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
@@ -24,6 +28,8 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { LabTrendChart, type TrendPoint } from "./lab-trend-chart";
+import { DicomXrayViewer } from "./dicom-xray-viewer";
+import { LabImportPanel } from "./lab-import-panel";
 
 interface LabWithRel extends LabResult {
   pets?: Pick<Pet, "id" | "name" | "hn_code" | "species"> | null;
@@ -37,7 +43,13 @@ export function LabView() {
     Array<Visit & { pets?: Pick<Pet, "name" | "hn_code" | "species"> | null }>
   >([]);
   const [loading, setLoading] = useState<boolean>(configured);
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [viewerTarget, setViewerTarget] = useState<{
+    url: string;
+    fileName?: string | null;
+    title?: string;
+  } | null>(null);
+  const [bridgeOpen, setBridgeOpen] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<string>("all");
   const [viewTab, setViewTab] = useState<"list" | "trend">("list");
@@ -257,10 +269,37 @@ export function LabView() {
           </div>
         </div>
 
-        <Button type="button" onClick={() => setAddOpen(true)} disabled={!configured}>
-          <Plus className="h-4 w-4" />
-          บันทึกผล Lab / X-Ray
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-[45px] border border-[#0F766E] bg-white px-3.5 text-xs font-semibold text-[#0F766E] hover:bg-[#F0FDFA]">
+            <MonitorUp className="h-3.5 w-3.5" />
+            <span>เปิดดู .dcm / X-Ray</span>
+            <input
+              type="file"
+              accept=".dcm,application/dicom,image/*"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                const objUrl = URL.createObjectURL(f);
+                setViewerTarget({ url: objUrl, fileName: f.name, title: f.name });
+                e.target.value = "";
+              }}
+              className="sr-only"
+            />
+          </label>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setBridgeOpen(true)}
+            className="min-h-[40px] gap-1.5 px-3.5 text-xs"
+          >
+            <Webhook className="h-3.5 w-3.5 text-[#0D9488]" />
+            Webhook / IDEXX Bridge
+          </Button>
+          <Button type="button" onClick={() => setAddOpen(true)} disabled={!configured}>
+            <Plus className="h-4 w-4" />
+            บันทึกผล Lab / X-Ray
+          </Button>
+        </div>
       </div>
 
       {!configured && (
@@ -431,11 +470,17 @@ export function LabView() {
                         {res.attachment_url && (
                           <button
                             type="button"
-                            onClick={() => setLightboxUrl(res.attachment_url)}
+                            onClick={() =>
+                              setViewerTarget({
+                                url: res.attachment_url!,
+                                fileName: res.attachment_url!.split("/").pop(),
+                                title: `${res.pets?.name ?? "-"} (${res.lab_type.toUpperCase()})`,
+                              })
+                            }
                             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-[45px] border border-[#0F766E] px-3.5 py-1 text-xs font-semibold text-[#0F766E] hover:bg-[#F6F9FA]"
                           >
                             <ZoomIn className="h-3.5 w-3.5" />
-                            ดูภาพ X-Ray / ไฟล์แนบ
+                            เปิดดู X-Ray / DICOM
                           </button>
                         )}
                         {res.pets && Object.keys(json).length > 0 && (
@@ -525,6 +570,17 @@ export function LabView() {
                 </div>
               </div>
 
+              <LabImportPanel
+                species={addSpecies}
+                onApply={({ labType: parsedType, metrics, summary: parsedSummary, sourceFile }) => {
+                  setLabType(parsedType);
+                  setMetricValues((prev) => ({ ...prev, ...metrics }));
+                  if (parsedSummary) setSummary(parsedSummary);
+                  if (sourceFile) setFile(sourceFile);
+                  toast.success("เติมค่าลงฟอร์มเรียบร้อย โปรดตรวจทานแล้วกดบันทึก");
+                }}
+              />
+
               {(labType === "cbc" || labType === "chemistry") && (
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   {addFormMetrics.map((m) => (
@@ -564,10 +620,10 @@ export function LabView() {
               <div>
                 <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-[45px] border border-[#0F766E] px-4 py-2 text-xs font-semibold text-[#0F766E] hover:bg-[#F6F9FA]">
                   <Upload className="h-3.5 w-3.5" />
-                  {file ? file.name : "แนบภาพ X-Ray / ไฟล์ PDF"}
+                  {file ? file.name : "แนบภาพ X-Ray / ไฟล์ DICOM (.dcm) / PDF"}
                   <input
                     type="file"
-                    accept="image/*,.pdf"
+                    accept="image/*,.pdf,.dcm,application/dicom"
                     onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                     className="sr-only"
                   />
@@ -591,29 +647,117 @@ export function LabView() {
         </div>
       )}
 
-      {/* Lightbox Modal for X-Ray */}
-      {lightboxUrl && (
+      {/* Full DICOM / X-Ray Viewer Modal */}
+      {viewerTarget && (
+        <DicomXrayViewer
+          url={viewerTarget.url}
+          fileName={viewerTarget.fileName}
+          title={viewerTarget.title}
+          onClose={() => {
+            if (viewerTarget.url.startsWith("blob:")) {
+              URL.revokeObjectURL(viewerTarget.url);
+            }
+            setViewerTarget(null);
+          }}
+        />
+      )}
+
+      {/* Webhook / IDEXX Bridge Spec Modal */}
+      {bridgeOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/90 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/60 p-4"
           role="dialog"
           aria-modal="true"
-          onClick={() => setLightboxUrl(null)}
+          aria-label="ข้อมูลการเชื่อมต่อ API Webhook สำหรับเครื่องแล็บ"
         >
-          <button
-            type="button"
-            onClick={() => setLightboxUrl(null)}
-            aria-label="ปิดภาพขยาย"
-            className="absolute right-4 top-4 flex h-11 w-11 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
-          >
-            <X className="h-6 w-6" />
-          </button>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={lightboxUrl}
-            alt="ภาพ X-Ray ขยายใหญ่"
-            className="max-h-[88vh] max-w-[92vw] rounded-lg object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
+          <div className="sf-card max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white">
+            <div className="flex items-center justify-between border-b border-[#E5E5E5] px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-[#042130]">
+                  เชื่อมต่อเครื่องแล็บอัตโนมัติ (HL7 / ASTM / JSON)
+                </h3>
+                <p className="text-xs text-[#535862]">
+                  พร้อมเสียบ Local Bridge หรือ Partner IDEXX เข้ากับคลินิกได้ทันทีโดยไม่ต้องรื้อระบบ
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBridgeOpen(false)}
+                aria-label="ปิดหน้าต่าง"
+                className="flex h-10 w-10 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-6 text-xs text-[#042130]">
+              <div className="rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-3.5">
+                <p className="font-bold text-[#0F766E]">Webhook Endpoint</p>
+                <div className="mt-1.5 flex items-center justify-between gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-[11px]">
+                  <span className="truncate">
+                    POST {typeof window !== "undefined" ? window.location.origin : ""}/api/lab/ingest
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = `${window.location.origin}/api/lab/ingest`;
+                      void navigator.clipboard.writeText(url);
+                      setCopiedKey("url");
+                      setTimeout(() => setCopiedKey(null), 1800);
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 font-sans text-[11px] font-semibold text-[#0F766E] hover:bg-[#F0FDFA]"
+                  >
+                    {copiedKey === "url" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    คัดลอก
+                  </button>
+                </div>
+                <p className="mt-2 text-[11px] text-[#374151]">
+                  ยืนยันตัวตนด้วย Header: <code className="rounded bg-white px-1.5 py-0.5">x-lab-api-key: &lt;LAB_WEBHOOK_SECRET&gt;</code>{" "}
+                  (หรือ <code className="rounded bg-white px-1.5 py-0.5">Authorization: Bearer ...</code>)
+                </p>
+              </div>
+
+              <div>
+                <p className="mb-1 font-bold">ตัวอย่าง JSON (จาก Local Bridge / Partner)</p>
+                <pre className="overflow-x-auto rounded-lg bg-[#042130] p-3 text-[11px] text-[#E2E8F0]">
+{`{
+  "hn_code": "HN-0001",
+  "visit_no": "VN-DEMO-001",
+  "lab_type": "chemistry",
+  "source": "IDEXX Bridge",
+  "metrics": { "BUN": 24.5, "CREA": 2.8, "ALT": 92 }
+}`}
+                </pre>
+              </div>
+
+              <div>
+                <p className="mb-1 font-bold">ตัวอย่าง HL7 v2 (ORU^R01)</p>
+                <pre className="overflow-x-auto rounded-lg bg-[#042130] p-3 text-[11px] text-[#E2E8F0]">
+{`MSH|^~\\&|IVLS|ZERVY|PIMS|CLINIC|20261223||ORU^R01|1|P|2.3.1
+PID|1||HN-0001
+OBR|1|VN-DEMO-001||CHEM^Chemistry
+OBX|1|NM|BUN^BUN||24.5|mg/dL|7-27|N
+OBX|2|NM|CREA^Creatinine||2.8|mg/dL|0.5-1.8|H`}
+                </pre>
+              </div>
+
+              <div>
+                <p className="mb-1 font-bold">ตัวอย่าง ASTM E1394 (LIS01-A2)</p>
+                <pre className="overflow-x-auto rounded-lg bg-[#042130] p-3 text-[11px] text-[#E2E8F0]">
+{`H|\\^&|||Mindray_BC5000
+P|1|HN-0001
+O|1|VN-DEMO-001||^^^CBC
+R|1|^^^WBC|18.4|10^3/uL
+R|2|^^^HCT|42|%|
+L|1|N`}
+                </pre>
+              </div>
+
+              <p className="rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] p-3 text-[11px] leading-relaxed text-[#535862]">
+                หมายเหตุสำหรับ IDEXX VetLab Station: ตัวเครื่องเป็นระบบปิด หากคลินิกใช้ IDEXX สามารถเริ่มใช้งานได้ทันทีด้วยการส่งออกไฟล์ CSV/PDF หรือถ่ายรูปใบผลเลือดอ่าน OCR ด้านหน้า ส่วนการเชื่อมต่ออัตโนมัติ 2 ทางสามารถยื่นขอสิทธิ์ IDEXX Data Services และเสียบเข้า endpoint นี้ได้เลยครับ
+              </p>
+            </div>
+          </div>
         </div>
       )}
     </div>

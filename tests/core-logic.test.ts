@@ -14,6 +14,14 @@ import { buildHomeCareSummary } from "@/lib/home-care";
 import { parseThaiVoiceToSoap } from "@/lib/voice-soap";
 import { numberToThaiBahtText } from "@/lib/thai-baht-text";
 import { buildClinicFlexBubble } from "@/lib/line-flex";
+import {
+  detectAndParseLabPayload,
+  evaluateLabMetrics,
+  parseAstmLabMessage,
+  parseHl7LabMessage,
+  parseLabCsv,
+  parseLabTextOrOcr,
+} from "@/lib/lab-parsers";
 import type { Invoice, Product, StockMovement } from "@/types/database";
 
 describe("enterprise-tx: payment breakdown", () => {
@@ -224,5 +232,66 @@ describe("line-flex: Flex bubble builder", () => {
     assert.equal(bubble.type, "bubble");
     assert.ok(bubble.body);
     assert.ok(bubble.footer);
+  });
+});
+
+describe("lab-parsers: HL7, ASTM, CSV, JSON, OCR", () => {
+  it("parses HL7 v2 ORU^R01 with patient HN and abnormal flag evaluation", () => {
+    const hl7 = [
+      "MSH|^~\\&|IVLS|ZERVY|PIMS|CLINIC|20261223120000||ORU^R01|1|P|2.3.1",
+      "PID|1||HN-0001",
+      "OBR|1|VN-DEMO-001||CHEM^Chemistry",
+      "OBX|1|NM|BUN^BUN||24.5|mg/dL|7-27|N",
+      "OBX|2|NM|CREA^Creatinine||2.8|mg/dL|0.5-1.8|H",
+    ].join("\n");
+    const parsed = parseHl7LabMessage(hl7);
+    assert.equal(parsed.format, "hl7");
+    assert.equal(parsed.hnCode, "HN-0001");
+    assert.equal(parsed.visitNo, "VN-DEMO-001");
+    assert.equal(parsed.labType, "chemistry");
+    assert.equal(parsed.metrics.BUN, 24.5);
+    assert.equal(parsed.metrics.CREA, 2.8);
+
+    const evalDog = evaluateLabMetrics(parsed.metrics, "dog");
+    const creaFlag = evalDog.find((e) => e.key === "CREA")?.flag;
+    assert.equal(creaFlag, "high");
+  });
+
+  it("parses ASTM E1394 frames with optional STX/ETX wrappers", () => {
+    const astm = [
+      "H|\\^&|||Mindray_BC5000",
+      "P|1|HN-0002",
+      "O|1|VN-DEMO-002||^^^CBC",
+      "R|1|^^^WBC|18.4|10^3/uL",
+      "R|2|^^^PCV|42|%|",
+      "L|1|N",
+    ].join("\r\n");
+    const parsed = parseAstmLabMessage(astm);
+    assert.equal(parsed.format, "astm");
+    assert.equal(parsed.hnCode, "HN-0002");
+    assert.equal(parsed.labType, "cbc");
+    assert.equal(parsed.metrics.WBC, 18.4);
+    assert.equal(parsed.metrics.HCT, 42);
+  });
+
+  it("parses headered CSV lab exports and auto-detects format", () => {
+    const csv = "HN,Test,Result,Unit\nHN-0003,ALT (GPT),160,U/L\nHN-0003,GLU,98,mg/dL";
+    const parsed = parseLabCsv(csv);
+    assert.equal(parsed.hnCode, "HN-0003");
+    assert.equal(parsed.metrics.ALT, 160);
+    assert.equal(parsed.metrics.GLU, 98);
+
+    const auto = detectAndParseLabPayload(csv);
+    assert.equal(auto.format, "csv");
+    assert.equal(auto.metrics.ALT, 160);
+  });
+
+  it("extracts CBC/Chem values from OCR / PDF slip text", () => {
+    const ocr = "Patient: Mali (HN-0001)\nWBC 19.2 10^3/uL\nCreatinine: 1.4 mg/dL\nALKP = 250 U/L";
+    const parsed = parseLabTextOrOcr(ocr);
+    assert.equal(parsed.hnCode, "HN-0001");
+    assert.equal(parsed.metrics.WBC, 19.2);
+    assert.equal(parsed.metrics.CREA, 1.4);
+    assert.equal(parsed.metrics.ALP, 250);
   });
 });

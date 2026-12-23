@@ -1,4 +1,3 @@
 import { register } from "node:module";
-import { pathToFileURL } from "node:url";
 
-register(pathToFileURL(new URL("./alias-hooks.mjs", import.meta.url).pathname).href);
+register("./alias-hooks.mjs", import.meta.url);
