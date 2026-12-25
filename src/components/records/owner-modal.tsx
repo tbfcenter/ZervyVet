@@ -10,6 +10,7 @@ export interface OwnerFormValues {
   full_name: string;
   phone: string;
   line_id: string;
+  tax_id: string;
   address: string;
   member_tier: MemberTier;
   discount_percent: number;
@@ -40,6 +41,7 @@ export function OwnerModal({
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [lineId, setLineId] = useState("");
+  const [taxId, setTaxId] = useState("");
   const [address, setAddress] = useState("");
   const [memberTier, setMemberTier] = useState<MemberTier>("standard");
   const [discountPercent, setDiscountPercent] = useState(0);
@@ -51,6 +53,7 @@ export function OwnerModal({
       setFullName(owner.full_name);
       setPhone(owner.phone);
       setLineId(owner.line_id ?? "");
+      setTaxId(owner.tax_id ?? "");
       setAddress(owner.address ?? "");
       setMemberTier(owner.member_tier);
       setDiscountPercent(Number(owner.discount_percent ?? 0));
@@ -59,6 +62,7 @@ export function OwnerModal({
       setFullName("");
       setPhone("");
       setLineId("");
+      setTaxId("");
       setAddress("");
       setMemberTier("standard");
       setDiscountPercent(0);
@@ -84,6 +88,7 @@ export function OwnerModal({
       full_name: fullName.trim(),
       phone: phone.trim(),
       line_id: lineId.trim(),
+      tax_id: taxId.trim(),
       address: address.trim(),
       member_tier: memberTier,
       discount_percent: Number(discountPercent) || 0,
@@ -196,6 +201,18 @@ export function OwnerModal({
                 onChange={(e) => setDepositBalance(Number(e.target.value))}
               />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-[#042130]">
+              เลขประจำตัวผู้เสียภาษี 13 หลัก (สำหรับใบกำกับภาษี)
+            </label>
+            <Input
+              value={taxId}
+              onChange={(e) => setTaxId(e.target.value)}
+              placeholder="เว้นว่างได้หากไม่ขอใบกำกับภาษีเต็มรูป"
+              maxLength={17}
+            />
           </div>
 
           <div>

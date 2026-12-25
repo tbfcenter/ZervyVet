@@ -3,22 +3,38 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
-  BarChart3,
   Calendar,
   Database,
   Download,
   Filter,
   Lock,
-  Package,
   Printer,
   RefreshCw,
   Search,
-  Stethoscope,
-  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
-import { buildKhorYorSummary, exportKhorYorExcel } from "@/lib/khoryor-export";
+import {
+  buildKhorYorSummary,
+  exportKhorYorExcel,
+  filterKhorYorRows,
+  KHOR_YOR_FORMS,
+  type KhorYorFormCode,
+} from "@/lib/khoryor-export";
+import {
+  CATEGORIES,
+  CATEGORY_LABEL,
+  MOVEMENT_LABEL,
+  PAY_LABEL,
+  REPORT_CATALOG,
+  type CategoryKey,
+  type ReportId,
+} from "@/lib/report-types";
+import {
+  downloadCsvUtf8Bom,
+  getPresetDateRange,
+  type DatePresetKey,
+} from "@/lib/report-metrics";
 import { ROLE_LABEL, useClinic } from "@/contexts/clinic-context";
 import { MEMBER_TIER_TH } from "@/lib/labels";
 import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
@@ -44,109 +60,6 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 
-type CategoryKey = "finance" | "clinical" | "inventory" | "clients";
-
-type ReportId =
-  | "pnl"
-  | "daily_trend"
-  | "branch_compare"
-  | "rev_category"
-  | "payment_recon"
-  | "discount_void"
-  | "commission"
-  | "top_diag"
-  | "visit_appt"
-  | "vaccine_recall"
-  | "dispense_lab"
-  | "inv_valuation"
-  | "inv_expiring"
-  | "inv_movements"
-  | "inv_khoryor"
-  | "client_ltv"
-  | "client_deposit";
-
-interface ReportDef {
-  id: ReportId;
-  category: CategoryKey;
-  title: string;
-  adminOnly?: boolean;
-}
-
-const CATEGORIES: Array<{
-  key: CategoryKey;
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-}> = [
-  { key: "finance", label: "การเงิน", icon: BarChart3 },
-  { key: "clinical", label: "คลินิก", icon: Stethoscope },
-  { key: "inventory", label: "คลังยา", icon: Package },
-  { key: "clients", label: "ลูกค้า", icon: Users },
-];
-
-const REPORT_CATALOG: ReportDef[] = [
-  { id: "pnl", category: "finance", title: "กำไร-ขาดทุน", adminOnly: true },
-  { id: "daily_trend", category: "finance", title: "แนวโน้มรายวัน & เติบโต", adminOnly: true },
-  { id: "branch_compare", category: "finance", title: "เปรียบเทียบรายสาขา", adminOnly: true },
-  { id: "rev_category", category: "finance", title: "แยกหมวดรายได้", adminOnly: true },
-  { id: "payment_recon", category: "finance", title: "แยกวิธีชำระเงิน" },
-  { id: "discount_void", category: "finance", title: "ส่วนลด / ภาษี / ยกเลิกบิล", adminOnly: true },
-  { id: "commission", category: "finance", title: "ค่ามือแพทย์-ช่าง" },
-
-  { id: "top_diag", category: "clinical", title: "โรคยอดฮิต Top 10" },
-  { id: "visit_appt", category: "clinical", title: "เคส & นัดหมาย" },
-  { id: "vaccine_recall", category: "clinical", title: "วัคซีนครบกำหนด" },
-  { id: "dispense_lab", category: "clinical", title: "จ่ายยา & ผล Lab" },
-
-  { id: "inv_movements", category: "inventory", title: "เคลื่อนไหวสต็อก / ของติดลบ" },
-  { id: "inv_khoryor", category: "inventory", title: "บัญชี ข.ย. (อย./ปศุสัตว์)" },
-  { id: "inv_valuation", category: "inventory", title: "มูลค่าสต็อก (ทุน-ขาย)", adminOnly: true },
-  { id: "inv_expiring", category: "inventory", title: "ใกล้หมดอายุ" },
-
-  { id: "client_ltv", category: "clients", title: "ลูกค้าใช้จ่ายสูงสุด" },
-  { id: "client_deposit", category: "clients", title: "สมาชิก & เงินมัดจำ" },
-];
-
-const CATEGORY_LABEL: Record<string, string> = {
-  medicine: "ยา",
-  vaccine: "วัคซีน",
-  supply: "เวชภัณฑ์",
-  service: "บริการตรวจ/ผ่าตัด",
-  food: "อาหาร",
-  grooming: "อาบน้ำ-ตัดขน",
-  boarding: "ฝากเลี้ยง",
-};
-
-const PAY_LABEL: Record<string, string> = {
-  cash: "เงินสด",
-  transfer: "โอน / PromptPay",
-  credit_card: "บัตรเครดิต",
-  mixed: "ชำระผสม",
-};
-
-const MOVEMENT_LABEL: Record<string, string> = {
-  in: "รับเข้า",
-  out_visit: "จ่ายออกเคส",
-  adjust: "ปรับยอดนับสต็อก",
-  return: "คืนสินค้า",
-  expired: "ตัดหมดอายุ",
-};
-
-function downloadCsvUtf8Bom(filename: string, headers: string[], rows: string[][]) {
-  const escape = (cell: string) => `"${String(cell ?? "").replace(/"/g, '""')}"`;
-  const csv = [
-    headers.map(escape).join(","),
-    ...rows.map((r) => r.map(escape).join(",")),
-  ].join("\r\n");
-
-  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
 export function ReportsView() {
   const configured = isSupabaseConfigured();
   const { settings, canSeeCostAndProfit, staffList, commissionRules, branches, activeBranchId } = useClinic();
@@ -171,6 +84,7 @@ export function ReportsView() {
   const [movProductFilter, setMovProductFilter] = useState("all");
   const [movTypeFilter, setMovTypeFilter] = useState("all");
   const [onlyNegativeOrOverdraw, setOnlyNegativeOrOverdraw] = useState(false);
+  const [khorYorForm, setKhorYorForm] = useState<KhorYorFormCode>("all");
 
   // Loaded datasets
   const [invoices, setInvoices] = useState<Invoice[]>([]);
@@ -201,18 +115,11 @@ export function ReportsView() {
     setSearchText("");
   }
 
-  function applyDatePreset(next: "today" | "7d" | "month" | "year") {
+  function applyDatePreset(next: DatePresetKey) {
     setPreset(next);
-    const end = new Date();
-    const start = new Date();
-    if (next === "7d") start.setDate(end.getDate() - 6);
-    else if (next === "month") start.setDate(1);
-    else if (next === "year") {
-      start.setMonth(0);
-      start.setDate(1);
-    }
-    setStartDate(start.toISOString().slice(0, 10));
-    setEndDate(end.toISOString().slice(0, 10));
+    const range = getPresetDateRange(next);
+    setStartDate(range.startDate);
+    setEndDate(range.endDate);
   }
 
   const loadAll = useCallback(async () => {
@@ -1973,18 +1880,19 @@ export function ReportsView() {
               </div>
             )}
 
-            {/* 11.5 Regulatory Khor Yor Controlled-Drug Register */}
+            {/* 11.5 Regulatory Khor Yor 9/10/11/13 Controlled-Drug Register */}
             {activeReport === "inv_khoryor" && (() => {
-              const kyRows = buildKhorYorSummary(products, movements);
+              const allKyRows = buildKhorYorSummary(products, movements);
+              const kyRows = filterKhorYorRows(allKyRows, khorYorForm);
               return (
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#99F6E4] bg-[#F0FDFA] p-4">
                     <div>
                       <p className="text-sm font-bold text-[#0F766E]">
-                        บัญชีรับ-จ่ายยาควบคุม / วัคซีนและเวชภัณฑ์ (แบบ ข.ย.)
+                        บัญชีรับ-จ่ายยาควบคุม / วัคซีนและเวชภัณฑ์ (แบบ ข.ย. 9 / 10 / 11 / 13)
                       </p>
                       <p className="text-xs text-[#535862]">
-                        สรุปยอดรับเข้า จ่ายออก รับคืน ปรับยอด และคงเหลือ พร้อมชีตรายละเอียดเคลื่อนไหวรายวันสำหรับส่งตรวจ อย./ปศุสัตว์
+                        แยกตามระดับการควบคุมยาของ อย. พร้อมเลขทะเบียนตำรับยาและชีตรายละเอียดเคลื่อนไหวรายวัน
                       </p>
                     </div>
                     <Button
@@ -1998,6 +1906,7 @@ export function ReportsView() {
                             endDate,
                             products,
                             movements,
+                            formFilter: khorYorForm,
                           });
                           toast.success("ดาวน์โหลดไฟล์ Excel บัญชี ข.ย. เรียบร้อยแล้ว");
                         } catch (err) {
@@ -2014,9 +1923,27 @@ export function ReportsView() {
                     </Button>
                   </div>
 
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {KHOR_YOR_FORMS.map((f) => (
+                      <button
+                        key={f.code}
+                        type="button"
+                        title={f.desc}
+                        onClick={() => setKhorYorForm(f.code)}
+                        className={`min-h-[34px] rounded-[45px] border px-3.5 text-xs font-semibold transition-colors ${
+                          khorYorForm === f.code
+                            ? "border-[#0F766E] bg-[#0F766E] text-white"
+                            : "border-[#E5E5E5] bg-white text-[#535862] hover:border-[#0D9488]"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+
                   {kyRows.length === 0 ? (
                     <p className="py-8 text-center text-sm text-[#666666]">
-                      ยังไม่มีรายการยา/วัคซีนที่ติดตามสต็อก
+                      ยังไม่มีรายการยา/วัคซีนที่ตรงกับแบบฟอร์มนี้
                     </p>
                   ) : (
                     <div className="overflow-x-auto">
@@ -2025,7 +1952,8 @@ export function ReportsView() {
                           <tr className="border-b border-[#E5E5E5] text-xs text-[#666666]">
                             <th className="pb-2 pr-3">รหัส</th>
                             <th className="pb-2 pr-3">ชื่อยา / วัคซีน</th>
-                            <th className="pb-2 pr-3">ประเภท</th>
+                            <th className="pb-2 pr-3">เลขทะเบียนยา</th>
+                            <th className="pb-2 pr-3">ระดับควบคุม</th>
                             <th className="pb-2 pr-3 text-right">รับเข้า</th>
                             <th className="pb-2 pr-3 text-right">จ่ายออก</th>
                             <th className="pb-2 pr-3 text-right">รับคืน</th>
@@ -2042,8 +1970,21 @@ export function ReportsView() {
                               <td className="py-2.5 pr-3 font-semibold text-[#042130]">
                                 {r.name}
                               </td>
+                              <td className="py-2.5 pr-3 font-mono text-xs text-[#535862]">
+                                {r.fdaRegNo}
+                              </td>
                               <td className="py-2.5 pr-3 text-xs text-[#535862]">
-                                {r.category}
+                                <Badge
+                                  tone={
+                                    r.drugControlClass === "special_control"
+                                      ? "danger"
+                                      : r.drugControlClass === "dangerous"
+                                        ? "brand"
+                                        : "neutral"
+                                  }
+                                >
+                                  {r.drugControlLabel}
+                                </Badge>
                               </td>
                               <td className="py-2.5 pr-3 text-right text-emerald-700 font-semibold">
                                 +{r.totalIn}

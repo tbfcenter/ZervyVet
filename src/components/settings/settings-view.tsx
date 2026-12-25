@@ -24,17 +24,27 @@ import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { usernameToAuthEmail } from "@/lib/auth-username";
 import {
+  COMPACT_HIDDEN_MODULES,
+  FULL_HIDDEN_MODULES,
   getHiddenModules,
+  normalizeHiddenModules,
   OPTIONAL_MODULES,
   setHiddenModules,
 } from "@/lib/module-prefs";
 import { ROLE_LABEL, useClinic } from "@/contexts/clinic-context";
 import { formatThaiDate } from "@/lib/utils";
-import type { AuditLog, Branch, StaffProfile, StaffRole } from "@/types/database";
+import type {
+  AuditLog,
+  Branch,
+  ClinicMode,
+  StaffProfile,
+  StaffRole,
+} from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { DataImportPanel } from "./data-import-panel";
 import { StaffCommissionModal } from "./staff-commission-modal";
 
 const THAI_BANKS = [
@@ -63,9 +73,9 @@ export function SettingsView() {
     logAudit,
   } = useClinic();
 
-  const [tab, setTab] = useState<"clinic" | "branches" | "staff" | "audit">(
-    "clinic"
-  );
+  const [tab, setTab] = useState<
+    "clinic" | "branches" | "staff" | "import" | "audit"
+  >("clinic");
 
   // Clinic settings form
   const [clinicName, setClinicName] = useState(settings.clinic_name);
@@ -112,17 +122,129 @@ export function SettingsView() {
   const [savingPwd, setSavingPwd] = useState(false);
 
   useEffect(() => {
-    setHiddenModulesState(getHiddenModules());
-  }, []);
+    if (Array.isArray(settings.hidden_modules)) {
+      const normalized = normalizeHiddenModules(settings.hidden_modules);
+      setHiddenModulesState(normalized);
+      setHiddenModules(normalized);
+    } else {
+      setHiddenModulesState(getHiddenModules());
+    }
+  }, [settings.hidden_modules]);
 
-  function toggleModuleVisibility(href: string) {
-    setHiddenModulesState((prev) => {
-      const next = prev.includes(href)
-        ? prev.filter((x) => x !== href)
-        : [...prev, href];
-      setHiddenModules(next);
-      return next;
-    });
+  async function applyClinicModePreset(mode: ClinicMode) {
+    const nextHidden =
+      mode === "compact" ? [...COMPACT_HIDDEN_MODULES] : [...FULL_HIDDEN_MODULES];
+    setHiddenModulesState(nextHidden);
+    setHiddenModules(nextHidden);
+
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      toast.success(
+        mode === "compact"
+          ? "เปิดโหมดคลินิกกะทัดรัดแล้ว"
+          : "เปิดโหมดโรงพยาบาลครบวงจรแล้ว"
+      );
+      return;
+    }
+
+    try {
+      let targetId =
+        settings.id && !settings.id.startsWith("local-") ? settings.id : null;
+      if (!targetId) {
+        const { data: existing } = await supabase
+          .from("clinic_settings")
+          .select("id")
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (existing?.id) targetId = existing.id;
+      }
+      if (!targetId) return;
+
+      const patch: Record<string, unknown> = {
+        clinic_mode: mode,
+        hidden_modules: nextHidden,
+        updated_at: new Date().toISOString(),
+      };
+      let { error } = await supabase
+        .from("clinic_settings")
+        .update(patch)
+        .eq("id", targetId);
+
+      if (error && error.message.includes("clinic_mode")) {
+        delete patch.clinic_mode;
+        const retry = await supabase
+          .from("clinic_settings")
+          .update(patch)
+          .eq("id", targetId);
+        error = retry.error;
+      }
+      if (error && error.message.includes("hidden_modules")) {
+        toast.warning(
+          "สลับโหมดไว้ในเครื่องนี้แล้ว (รัน migration_phase5/6 เพื่อซิงก์ข้ามเครื่อง)"
+        );
+        return;
+      }
+      if (error) throw new Error(error.message);
+
+      toast.success(
+        mode === "compact"
+          ? "เปิดโหมดคลินิกกะทัดรัด (1–2 หมอ) และซิงก์ทุกเครื่องแล้ว"
+          : "เปิดโหมดโรงพยาบาลครบวงจร และซิงก์ทุกเครื่องแล้ว"
+      );
+      await refreshClinicMeta();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "สลับโหมดไม่สำเร็จ");
+    }
+  }
+
+  async function toggleModuleVisibility(href: string) {
+    const next = hiddenModules.includes(href)
+      ? hiddenModules.filter((x) => x !== href)
+      : [...hiddenModules, href];
+
+    setHiddenModulesState(next);
+    setHiddenModules(next);
+
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    try {
+      let targetId =
+        settings.id && !settings.id.startsWith("local-") ? settings.id : null;
+      if (!targetId) {
+        const { data: existing } = await supabase
+          .from("clinic_settings")
+          .select("id")
+          .order("updated_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (existing?.id) targetId = existing.id;
+      }
+      if (!targetId) return;
+
+      const { error } = await supabase
+        .from("clinic_settings")
+        .update({
+          hidden_modules: next,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", targetId);
+
+      if (error) {
+        if (error.message.includes("hidden_modules")) {
+          toast.warning(
+            "บันทึกไว้ในเครื่องนี้แล้ว (ต้องรัน migration_phase5_sync_and_hardening.sql เพื่อซิงก์ข้ามเครื่อง)"
+          );
+          return;
+        }
+        toast.error(`บันทึกการแสดงเมนูไม่สำเร็จ: ${error.message}`);
+        return;
+      }
+      await refreshClinicMeta();
+    } catch {
+      // Keep local fallback state
+    }
   }
 
   async function handleStaffAuthAction(action: "set_password" | "disable") {
@@ -615,6 +737,7 @@ export function SettingsView() {
             ["clinic", "ข้อมูลคลินิก"],
             ["branches", `สาขา (${branches.length})`],
             ["staff", `บุคลากร & ค่ามือ (${staffList.length})`],
+            ["import", "นำเข้าข้อมูล (CSV/Excel)"],
             ["audit", "ประวัติการใช้งาน"],
           ] as const
         ).map(([k, label]) => (
@@ -829,7 +952,43 @@ export function SettingsView() {
               </div>
             </div>
           </CardHeader>
-          <CardBody>
+          <CardBody className="space-y-4">
+            {/* Compact vs Full Onboarding Preset */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => void applyClinicModePreset("compact")}
+                className={`rounded-xl border p-4 text-left transition-colors ${
+                  settings.clinic_mode === "compact"
+                    ? "border-[#0F766E] bg-[#F0FDFA] ring-1 ring-[#0F766E]"
+                    : "border-[#E5E5E5] bg-white hover:border-[#0D9488]"
+                }`}
+              >
+                <p className="text-sm font-bold text-[#042130]">
+                  โหมดคลินิกกะทัดรัด (1–2 หมอ)
+                </p>
+                <p className="mt-1 text-xs text-[#535862]">
+                  ซ่อนแผนกที่ไม่จำเป็น (IPD, อาบน้ำ-ตัดขน, ฝากเลี้ยง) และซ่อนตัวเลือกหลายสาขา เพื่อให้หน้าจอโล่ง ใช้งานง่ายตั้งแต่วันแรก
+                </p>
+              </button>
+              <button
+                type="button"
+                onClick={() => void applyClinicModePreset("full")}
+                className={`rounded-xl border p-4 text-left transition-colors ${
+                  settings.clinic_mode !== "compact"
+                    ? "border-[#0F766E] bg-[#F0FDFA] ring-1 ring-[#0F766E]"
+                    : "border-[#E5E5E5] bg-white hover:border-[#0D9488]"
+                }`}
+              >
+                <p className="text-sm font-bold text-[#042130]">
+                  โหมดโรงพยาบาลครบวงจร
+                </p>
+                <p className="mt-1 text-xs text-[#535862]">
+                  แสดงครบทุกแผนก (OPD, IPD, แล็บ/X-Ray, อาบน้ำ-ตัดขน, ฝากเลี้ยง, บัญชีภาษี, และสลับหลายสาขา)
+                </p>
+              </button>
+            </div>
+
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {OPTIONAL_MODULES.map((mod) => {
                 const enabled = !hiddenModules.includes(mod.href);
@@ -859,6 +1018,9 @@ export function SettingsView() {
           </CardBody>
         </Card>
       )}
+
+      {/* TAB: CSV / Excel Data Import */}
+      {tab === "import" && <DataImportPanel />}
 
       {/* TAB 2: Branches (Add, Edit, Delete) */}
       {tab === "branches" && (

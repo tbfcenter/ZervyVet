@@ -58,6 +58,8 @@ export type EstimateStatus = "draft" | "approved" | "converted" | "rejected";
 export type PurchaseOrderStatus = "draft" | "ordered" | "received" | "cancelled";
 export type CommissionCalcType = "percent" | "fixed_per_unit" | "fixed_per_case";
 export type CommissionCategory = "all" | ProductCategory;
+export type DrugControlClass = "general" | "dangerous" | "special_control";
+export type ClinicMode = "compact" | "full";
 
 export interface Branch {
   id: string;
@@ -81,6 +83,8 @@ export interface ClinicSettings {
   address: string | null;
   line_oa_id: string | null;
   logo_url?: string | null;
+  hidden_modules?: string[] | null;
+  clinic_mode?: ClinicMode | null;
   updated_at: string;
 }
 
@@ -116,12 +120,27 @@ export interface Owner {
   phone: string;
   line_id: string | null;
   line_user_id?: string | null;
+  tax_id?: string | null;
   address: string | null;
   member_tier: MemberTier;
   discount_percent: number;
   deposit_balance: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface PosParkedBill {
+  id: string;
+  branch_id: string | null;
+  label: string;
+  owner_id: string | null;
+  price_tier: string;
+  custom_discount_pct: string;
+  extra_discount: string;
+  items_json: Array<Record<string, unknown>>;
+  parked_by: string | null;
+  parked_at: string;
+  created_at: string;
 }
 
 export interface Pet {
@@ -160,6 +179,8 @@ export interface Product {
   reorder_point: number;
   is_track_stock: boolean;
   default_usage_instruction: string | null;
+  drug_control_class?: DrugControlClass | null;
+  fda_reg_no?: string | null;
   created_at: string;
   updated_at: string;
 }

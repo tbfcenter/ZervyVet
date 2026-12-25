@@ -60,6 +60,8 @@ export function InventoryView() {
   const [sellPrice, setSellPrice] = useState("0");
   const [reorderPoint, setReorderPoint] = useState("10");
   const [usageInst, setUsageInst] = useState("");
+  const [drugControlClass, setDrugControlClass] = useState<"general" | "dangerous" | "special_control">("general");
+  const [fdaRegNo, setFdaRegNo] = useState("");
   const [savingProd, setSavingProd] = useState(false);
 
   // Product Detail & Stock Card modal
@@ -118,6 +120,8 @@ export function InventoryView() {
   const [editReorderPoint, setEditReorderPoint] = useState("5");
   const [editTrackStock, setEditTrackStock] = useState(true);
   const [editUsageInst, setEditUsageInst] = useState("");
+  const [editDrugControlClass, setEditDrugControlClass] = useState<"general" | "dangerous" | "special_control">("general");
+  const [editFdaRegNo, setEditFdaRegNo] = useState("");
   const [savingEditProd, setSavingEditProd] = useState(false);
   const [deleteProdTarget, setDeleteProdTarget] = useState<Product | null>(null);
   const [deletingProd, setDeletingProd] = useState(false);
@@ -136,6 +140,12 @@ export function InventoryView() {
     setEditReorderPoint(String(p.reorder_point ?? 5));
     setEditTrackStock(Boolean(p.is_track_stock));
     setEditUsageInst(p.default_usage_instruction || "");
+    setEditDrugControlClass(
+      p.drug_control_class === "dangerous" || p.drug_control_class === "special_control"
+        ? p.drug_control_class
+        : "general"
+    );
+    setEditFdaRegNo(p.fda_reg_no || "");
   }
 
   async function handleSaveEditProduct(e: React.FormEvent) {
@@ -157,16 +167,41 @@ export function InventoryView() {
         reorder_point: Math.max(0, Number(editReorderPoint) || 0),
         is_track_stock: editTrackStock,
         default_usage_instruction: editUsageInst.trim() || null,
+        drug_control_class: editDrugControlClass,
+        fda_reg_no: editFdaRegNo.trim() || null,
         updated_at: new Date().toISOString(),
       };
       if (canSeeCostAndProfit) {
         patch.cost_price = Math.max(0, Number(editCostPrice) || 0);
       }
 
-      const { error } = await supabase
+      let { error } = await supabase
         .from("products")
         .update(patch)
         .eq("id", editTarget.id);
+
+      if (
+        error &&
+        (error.message.includes("drug_control_class") ||
+          error.message.includes("fda_reg_no"))
+      ) {
+        delete patch.drug_control_class;
+        delete patch.fda_reg_no;
+        const retry = await supabase
+          .from("products")
+          .update(patch)
+          .eq("id", editTarget.id);
+        error = retry.error;
+        if (!error) {
+          toast.warning(
+            "อัปเดตสินค้าแล้ว (รัน migration_phase6_clinical_safety_and_import.sql เพื่อบันทึกข้อมูล ข.ย./เลขทะเบียนยา)"
+          );
+          setEditTarget(null);
+          if (detailProduct?.id === editTarget.id) setDetailProduct(null);
+          await loadInventory();
+          return;
+        }
+      }
 
       if (error) throw new Error(error.message);
       toast.success(`อัปเดตข้อมูล "${editName.trim()}" เรียบร้อยแล้ว`);
@@ -276,7 +311,7 @@ export function InventoryView() {
 
     setSavingProd(true);
     try {
-      const { error } = await supabase.from("products").insert({
+      const insertPayload: Record<string, unknown> = {
         sku: sku.trim().toUpperCase(),
         name: name.trim(),
         category,
@@ -289,13 +324,28 @@ export function InventoryView() {
         reorder_point: Number(reorderPoint) || 10,
         is_track_stock: category !== "service" && category !== "grooming" && category !== "boarding",
         default_usage_instruction: usageInst.trim() || null,
-      });
+        drug_control_class: drugControlClass,
+        fda_reg_no: fdaRegNo.trim() || null,
+      };
+      let { error } = await supabase.from("products").insert(insertPayload);
+      if (
+        error &&
+        (error.message.includes("drug_control_class") ||
+          error.message.includes("fda_reg_no"))
+      ) {
+        delete insertPayload.drug_control_class;
+        delete insertPayload.fda_reg_no;
+        const retry = await supabase.from("products").insert(insertPayload);
+        error = retry.error;
+      }
       if (error) throw new Error(error.message);
       toast.success(`เพิ่ม ${name.trim()} แล้ว`);
       setAddOpen(false);
       setSku("");
       setName("");
       setUsageInst("");
+      setDrugControlClass("general");
+      setFdaRegNo("");
       await loadInventory();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "เพิ่มสินค้าไม่สำเร็จ");
@@ -943,6 +993,36 @@ export function InventoryView() {
                   />
                 </div>
               </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    ระดับยา (ข.ย. 9/10/11)
+                  </label>
+                  <select
+                    value={editDrugControlClass}
+                    onChange={(e) =>
+                      setEditDrugControlClass(
+                        e.target.value as "general" | "dangerous" | "special_control"
+                      )
+                    }
+                    className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-3 text-sm"
+                  >
+                    <option value="general">ยาทั่วไป (ข.ย.9)</option>
+                    <option value="dangerous">ยาอันตราย (ข.ย.10)</option>
+                    <option value="special_control">ยาควบคุมพิเศษ (ข.ย.11)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    เลขทะเบียนตำรับยา (อย.)
+                  </label>
+                  <Input
+                    value={editFdaRegNo}
+                    onChange={(e) => setEditFdaRegNo(e.target.value)}
+                    placeholder="เช่น 1D 102/66"
+                  />
+                </div>
+              </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold">
                   วิธีใช้เริ่มต้นบนฉลากยา
@@ -1122,6 +1202,36 @@ export function InventoryView() {
                     min="0"
                     value={reorderPoint}
                     onChange={(e) => setReorderPoint(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    ระดับยา (ข.ย. 9/10/11)
+                  </label>
+                  <select
+                    value={drugControlClass}
+                    onChange={(e) =>
+                      setDrugControlClass(
+                        e.target.value as "general" | "dangerous" | "special_control"
+                      )
+                    }
+                    className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-3 text-sm"
+                  >
+                    <option value="general">ยาทั่วไป (ข.ย.9)</option>
+                    <option value="dangerous">ยาอันตราย (ข.ย.10)</option>
+                    <option value="special_control">ยาควบคุมพิเศษ (ข.ย.11)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold">
+                    เลขทะเบียนตำรับยา (อย.)
+                  </label>
+                  <Input
+                    value={fdaRegNo}
+                    onChange={(e) => setFdaRegNo(e.target.value)}
+                    placeholder="เช่น 1D 102/66"
                   />
                 </div>
               </div>

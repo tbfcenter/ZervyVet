@@ -370,16 +370,27 @@ table tbody tr:hover {
     padding: 0 !important;
   }
 
-  .print-sticker-page {
-    width: 80mm !important;
-    height: 50mm !important;
-    page-break-after: always;
-    break-after: page;
-    box-sizing: border-box;
-    overflow: hidden;
+  .print-drug-label.a4-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6mm;
+    align-content: start;
+    width: 100% !important;
   }
 
-  .print-sticker-page:last-child {
+  .print-sticker-page {
+    box-sizing: border-box;
+    overflow: hidden;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+
+  .print-sticker-page.thermal {
+    page-break-after: always;
+    break-after: page;
+  }
+
+  .print-sticker-page.thermal:last-child {
     page-break-after: auto;
     break-after: auto;
   }

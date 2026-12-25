@@ -1,6 +1,13 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import {
   getSupabaseClient,
   isRealSupabaseConfigured,
@@ -358,12 +365,13 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
     if (realDb && !authUser) return;
     void refreshQueueCounts();
 
-    // Lightweight 12s fallback + instant refresh on tab focus / visibility
+    // Realtime-first: keep a gentle 45s safety poll when Realtime is live (15s on demo/local)
+    const fallbackMs = realDb ? 45000 : 15000;
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
         void refreshQueueCounts();
       }
-    }, 12000);
+    }, fallbackMs);
 
     const onVisibleOrFocus = () => {
       if (document.visibilityState === "visible") {
@@ -526,29 +534,51 @@ export function ClinicProvider({ children }: { children: React.ReactNode }) {
   const canVoidInvoice = currentStaff.role === "admin";
   const canManageSettings = currentStaff.role === "admin";
 
+  const contextValue = useMemo<ClinicContextValue>(
+    () => ({
+      authUser,
+      authLoading,
+      signOut,
+      staffList,
+      commissionRules,
+      currentStaff,
+      branches,
+      activeBranchId,
+      settings,
+      queueCounts,
+      switchStaffByPin,
+      setActiveBranchId,
+      refreshClinicMeta,
+      refreshQueueCounts,
+      logAudit,
+      canSeeCostAndProfit,
+      canVoidInvoice,
+      canManageSettings,
+    }),
+    [
+      authUser,
+      authLoading,
+      signOut,
+      staffList,
+      commissionRules,
+      currentStaff,
+      branches,
+      activeBranchId,
+      settings,
+      queueCounts,
+      switchStaffByPin,
+      setActiveBranchId,
+      refreshClinicMeta,
+      refreshQueueCounts,
+      logAudit,
+      canSeeCostAndProfit,
+      canVoidInvoice,
+      canManageSettings,
+    ]
+  );
+
   return (
-    <ClinicContext.Provider
-      value={{
-        authUser,
-        authLoading,
-        signOut,
-        staffList,
-        commissionRules,
-        currentStaff,
-        branches,
-        activeBranchId,
-        settings,
-        queueCounts,
-        switchStaffByPin,
-        setActiveBranchId,
-        refreshClinicMeta,
-        refreshQueueCounts,
-        logAudit,
-        canSeeCostAndProfit,
-        canVoidInvoice,
-        canManageSettings,
-      }}
-    >
+    <ClinicContext.Provider value={contextValue}>
       {children}
     </ClinicContext.Provider>
   );

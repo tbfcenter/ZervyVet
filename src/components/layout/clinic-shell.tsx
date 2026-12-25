@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -35,7 +35,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { NAV_GROUPS, NAV_ITEMS, type NavGroup, type NavItem } from "@/lib/navigation";
-import { getHiddenModules } from "@/lib/module-prefs";
+import { getHiddenModules, normalizeHiddenModules } from "@/lib/module-prefs";
 import { ROLE_LABEL, useClinic } from "@/contexts/clinic-context";
 import { cn, formatThaiDate } from "@/lib/utils";
 import { isDemoModeActive, isRealSupabaseConfigured } from "@/lib/supabase";
@@ -97,11 +97,17 @@ function SidebarContent({
   const [hiddenModules, setHiddenModulesState] = useState<string[]>([]);
 
   useEffect(() => {
-    const sync = () => setHiddenModulesState(getHiddenModules());
+    const sync = () => {
+      if (Array.isArray(settings.hidden_modules)) {
+        setHiddenModulesState(normalizeHiddenModules(settings.hidden_modules));
+      } else {
+        setHiddenModulesState(getHiddenModules());
+      }
+    };
     sync();
     window.addEventListener("zervy-modules-changed", sync);
     return () => window.removeEventListener("zervy-modules-changed", sync);
-  }, []);
+  }, [settings.hidden_modules]);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
@@ -177,8 +183,8 @@ function SidebarContent({
         )}
       </div>
 
-      {/* Mobile Branch Picker (visible inside drawer on small screens where topbar hides it) */}
-      {!collapsed && branches.length > 0 && (
+      {/* Mobile Branch Picker (hidden in single-branch or compact mode to reduce clutter) */}
+      {!collapsed && branches.length > 1 && settings.clinic_mode !== "compact" && (
         <div className="border-b border-[#68777F]/20 px-4 py-2.5 sm:hidden">
           <label
             htmlFor="mobile-branch-picker"
@@ -505,21 +511,27 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
     authLoading,
     signOut,
     currentStaff,
+    settings,
     branches,
     activeBranchId,
     setActiveBranchId,
     refreshQueueCounts,
   } = useClinic();
 
+  const lastNavRefreshRef = useRef<number>(0);
   useEffect(() => {
+    if (realDb && !authUser) return;
+    const now = Date.now();
+    if (now - lastNavRefreshRef.current < 4000) return;
+    lastNavRefreshRef.current = now;
     void refreshQueueCounts();
-  }, [pathname, refreshQueueCounts]);
+  }, [pathname, realDb, authUser, refreshQueueCounts]);
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const [minSplashDone, setMinSplashDone] = useState(false);
 
   useEffect(() => {
-    const t = window.setTimeout(() => setMinSplashDone(true), 950);
+    const t = window.setTimeout(() => setMinSplashDone(true), 250);
     return () => window.clearTimeout(t);
   }, []);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -537,12 +549,6 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
       router.replace("/login");
     }
   }, [realDb, authLoading, authUser, router]);
-
-  useEffect(() => {
-    if (!realDb || authUser) {
-      void refreshQueueCounts();
-    }
-  }, [pathname, realDb, authUser, refreshQueueCounts]);
 
   function handleToggleSidebar() {
     setSidebarCollapsed((prev) => {
@@ -688,7 +694,7 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
               </kbd>
             </button>
 
-            {branches.length > 0 && (
+            {branches.length > 1 && settings.clinic_mode !== "compact" && (
               <div className="hidden items-center gap-1.5 sm:flex">
                 <Building2 className="h-4 w-4 text-[#0D9488]" />
                 <select

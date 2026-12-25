@@ -328,19 +328,30 @@ export function RecordsView() {
     setSavingOwner(true);
     try {
       if (editingOwner) {
-        const { error: err } = await supabase
+        const updatePayload: Record<string, unknown> = {
+          full_name: values.full_name,
+          phone: values.phone,
+          line_id: values.line_id || null,
+          tax_id: values.tax_id || null,
+          address: values.address || null,
+          member_tier: values.member_tier,
+          discount_percent: values.discount_percent,
+          deposit_balance: values.deposit_balance,
+          updated_at: new Date().toISOString(),
+        };
+        let { error: err } = await supabase
           .from("owners")
-          .update({
-            full_name: values.full_name,
-            phone: values.phone,
-            line_id: values.line_id || null,
-            address: values.address || null,
-            member_tier: values.member_tier,
-            discount_percent: values.discount_percent,
-            deposit_balance: values.deposit_balance,
-            updated_at: new Date().toISOString(),
-          })
+          .update(updatePayload)
           .eq("id", editingOwner.id);
+
+        if (err && err.message.includes("tax_id")) {
+          delete updatePayload.tax_id;
+          const retry = await supabase
+            .from("owners")
+            .update(updatePayload)
+            .eq("id", editingOwner.id);
+          err = retry.error;
+        }
 
         if (err) throw new Error(err.message);
         toast.success("อัปเดตข้อมูลเจ้าของแล้ว");
@@ -354,20 +365,33 @@ export function RecordsView() {
               owners.map((o) => o.member_code)
             ),
         });
-        const { data, error: err } = await supabase
+        const insertPayload: Record<string, unknown> = {
+          member_code: memberCode,
+          full_name: values.full_name,
+          phone: values.phone,
+          line_id: values.line_id || null,
+          tax_id: values.tax_id || null,
+          address: values.address || null,
+          member_tier: values.member_tier,
+          discount_percent: values.discount_percent,
+          deposit_balance: values.deposit_balance,
+        };
+        let { data, error: err } = await supabase
           .from("owners")
-          .insert({
-            member_code: memberCode,
-            full_name: values.full_name,
-            phone: values.phone,
-            line_id: values.line_id || null,
-            address: values.address || null,
-            member_tier: values.member_tier,
-            discount_percent: values.discount_percent,
-            deposit_balance: values.deposit_balance,
-          })
+          .insert(insertPayload)
           .select()
           .single();
+
+        if (err && err.message.includes("tax_id")) {
+          delete insertPayload.tax_id;
+          const retry = await supabase
+            .from("owners")
+            .insert(insertPayload)
+            .select()
+            .single();
+          data = retry.data;
+          err = retry.error;
+        }
 
         if (err) throw new Error(err.message);
         toast.success(`เพิ่มเจ้าของ ${memberCode} เรียบร้อย`);

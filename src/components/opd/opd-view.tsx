@@ -1152,6 +1152,13 @@ export function OpdView() {
                 <CardBody>
                   <form onSubmit={handleSaveExam} className="space-y-4">
                     <VoiceSoapBar
+                      species={selectedVisit.pets?.species ?? undefined}
+                      breed={selectedVisit.pets?.breed ?? null}
+                      weightKg={
+                        weightKg
+                          ? Number(weightKg)
+                          : selectedVisit.pets?.weight_kg ?? null
+                      }
                       onApply={(parsed) => {
                         if (parsed.chief_complaint) setChiefComplaint(parsed.chief_complaint);
                         if (parsed.subjective) setSubjective(parsed.subjective);
@@ -1409,6 +1416,8 @@ export function OpdView() {
                 visitStatus={selectedVisit.status}
                 petName={selectedVisit.pets?.name ?? "-"}
                 petHn={selectedVisit.pets?.hn_code ?? "-"}
+                petSpecies={selectedVisit.pets?.species ?? null}
+                petBreed={selectedVisit.pets?.breed ?? null}
                 petWeightKg={
                   weightKg
                     ? Number(weightKg)

@@ -1,4 +1,4 @@
-import ExcelJS from "exceljs";
+import type ExcelJS from "exceljs";
 import { PAYMENT_STATUS_TH } from "@/lib/labels";
 import type {
   ClinicSettings,
@@ -146,6 +146,7 @@ export async function exportMonthlyAccountingExcel(params: {
     taxIdOverrides,
   } = params;
 
+  const { default: ExcelJS } = await import("exceljs");
   const wb = new ExcelJS.Workbook();
   wb.creator = settings.clinic_name;
   wb.created = new Date();

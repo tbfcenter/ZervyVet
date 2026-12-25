@@ -1,8 +1,9 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { Mic, MicOff, Wand2 } from "lucide-react";
+import { Mic, MicOff, Sparkles, Wand2 } from "lucide-react";
 import { toast } from "sonner";
+import { getSupabaseClient } from "@/lib/supabase";
 import { parseThaiVoiceToSoap, type ParsedSoapResult } from "@/lib/voice-soap";
 import { Button } from "@/components/ui/button";
 
@@ -23,10 +24,14 @@ interface SpeechRecognitionLike {
 
 interface VoiceSoapBarProps {
   onApply: (parsed: ParsedSoapResult) => void;
+  species?: string;
+  breed?: string | null;
+  weightKg?: number | null;
 }
 
-export function VoiceSoapBar({ onApply }: VoiceSoapBarProps) {
+export function VoiceSoapBar({ onApply, species, breed, weightKg }: VoiceSoapBarProps) {
   const [listening, setListening] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
   const [transcript, setTranscript] = useState("");
   const recRef = useRef<SpeechRecognitionLike | null>(null);
 
@@ -85,13 +90,61 @@ export function VoiceSoapBar({ onApply }: VoiceSoapBarProps) {
     toast.success("แยกข้อความเข้าช่อง SOAP เรียบร้อย");
   }
 
+  async function handleAiDraft() {
+    if (!transcript.trim()) {
+      toast.error("ยังไม่มีข้อความสำหรับให้ AI ร่าง SOAP");
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        const { data } = await supabase.auth.getSession().catch(() => ({
+          data: { session: null },
+        }));
+        const token = data.session?.access_token;
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+
+      const res = await fetch("/api/ai/soap", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ transcript, species, breed, weightKg }),
+      });
+      const json = (await res.json()) as {
+        mode?: "gemini" | "openai" | "local_rules";
+        soap?: ParsedSoapResult;
+        note?: string;
+        error?: string;
+      };
+      if (!res.ok || !json.soap) {
+        throw new Error(json.error || "ประมวลผลไม่สำเร็จ");
+      }
+      onApply(json.soap);
+      if (json.mode === "local_rules") {
+        toast.info(json.note || "แยกเข้า SOAP ด้วยกฎในเครื่องแล้ว");
+      } else {
+        toast.success(
+          `AI (${json.mode === "gemini" ? "Gemini" : "OpenAI"}) ร่าง SOAP เรียบร้อย`
+        );
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "เรียกผู้ช่วย AI ไม่สำเร็จ");
+    } finally {
+      setAiLoading(false);
+    }
+  }
+
   return (
     <div className="space-y-2 rounded-xl border border-[#99F6E4] bg-[#F6F9FA] p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-bold text-[#0F766E]">
           บันทึกเสียง SOAP
         </span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant={listening ? "navy" : "outline"}
@@ -112,12 +165,22 @@ export function VoiceSoapBar({ onApply }: VoiceSoapBarProps) {
           </Button>
           <Button
             type="button"
+            variant="outline"
             size="sm"
             onClick={handleParse}
             disabled={!transcript.trim()}
           >
             <Wand2 className="h-3.5 w-3.5" />
-            แยกเข้า SOAP
+            แยกคำทันที
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => void handleAiDraft()}
+            disabled={!transcript.trim() || aiLoading}
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            {aiLoading ? "กำลังร่าง..." : "AI ร่าง SOAP"}
           </Button>
         </div>
       </div>

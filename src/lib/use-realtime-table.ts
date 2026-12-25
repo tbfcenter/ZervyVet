@@ -48,12 +48,16 @@ export function useRealtimeTable({
       }, debounceMs);
     };
 
+    let subscribed = false;
+    let pollTicks = 0;
     const timer =
       pollIntervalMs > 0
         ? window.setInterval(() => {
-            if (document.visibilityState === "visible") {
-              void onChangeRef.current();
-            }
+            if (document.visibilityState !== "visible") return;
+            pollTicks++;
+            // When Supabase Realtime is subscribed, back off polling 4x to cut redundant DB load
+            if (subscribed && pollTicks % 4 !== 0) return;
+            void onChangeRef.current();
           }, pollIntervalMs)
         : null;
 
@@ -79,7 +83,9 @@ export function useRealtimeTable({
           triggerRefresh
         );
       }
-      channel = ch.subscribe();
+      channel = ch.subscribe((status) => {
+        subscribed = status === "SUBSCRIBED";
+      });
     }
 
     return () => {

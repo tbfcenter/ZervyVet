@@ -157,11 +157,26 @@ function speakLocalUtterance(text: string, lang: "th" | "en"): Promise<void> {
   });
 }
 
-async function speakNeuralOrBrowser(text: string, lang: "th" | "en"): Promise<void> {
+async function speakNeuralOrBrowser(
+  text: string,
+  lang: "th" | "en",
+  tvKey?: string
+): Promise<void> {
   try {
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      const token = data.session?.access_token;
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    if (tvKey) headers["x-tv-tts-key"] = tvKey;
+
     const res = await fetch("/api/tts", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body: JSON.stringify({ text, lang }),
     });
     if (res.status === 200) {
@@ -192,7 +207,7 @@ async function speakNeuralOrBrowser(text: string, lang: "th" | "en"): Promise<vo
 
 let activeAnnouncementQueue: Promise<void> = Promise.resolve();
 
-function speakBilingualCall(ann: CallAnnouncement, mode: VoiceLangMode) {
+function speakBilingualCall(ann: CallAnnouncement, mode: VoiceLangMode, tvKey?: string) {
   if (typeof window === "undefined") return;
   activeAnnouncementQueue = activeAnnouncementQueue.then(async () => {
     window.speechSynthesis?.cancel();
@@ -200,13 +215,13 @@ function speakBilingualCall(ann: CallAnnouncement, mode: VoiceLangMode) {
     await new Promise((r) => window.setTimeout(r, 620));
 
     if (mode === "th" || mode === "both") {
-      await speakNeuralOrBrowser(ann.th, "th");
+      await speakNeuralOrBrowser(ann.th, "th", tvKey);
     }
     if (mode === "both") {
       await new Promise((r) => window.setTimeout(r, 420));
     }
     if (mode === "en" || mode === "both") {
-      await speakNeuralOrBrowser(ann.en, "en");
+      await speakNeuralOrBrowser(ann.en, "en", tvKey);
     }
   });
 }
@@ -228,6 +243,7 @@ function shortQueueCode(queueNo: string): string {
 function QueueTvContent() {
   const searchParams = useSearchParams();
   const branchId = searchParams.get("branch");
+  const tvTtsKey = searchParams.get("tts_key")?.trim() || undefined;
   const configured = isSupabaseConfigured();
 
   const [clinic, setClinic] = useState<TvClinicInfo>({ clinic_name: "Zervy Vet" });
@@ -451,7 +467,7 @@ function QueueTvContent() {
       if (announcements.length > 0) {
         setLatestBanner(announcements[0].banner);
         if (voiceEnabledRef.current) {
-          speakBilingualCall(announcements[0], voiceModeRef.current);
+          speakBilingualCall(announcements[0], voiceModeRef.current, tvTtsKey);
         }
         window.setTimeout(() => {
           setLatestBanner((cur) => (cur === announcements[0].banner ? null : cur));
@@ -497,7 +513,8 @@ function QueueTvContent() {
           en: "Queue voice announcement is now enabled.",
           banner: "เปิดระบบเสียงเรียกคิวแล้ว · Voice Enabled",
         },
-        voiceMode
+        voiceMode,
+        tvTtsKey
       );
     }
   }

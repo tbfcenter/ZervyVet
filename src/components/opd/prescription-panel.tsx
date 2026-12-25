@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import QRCode from "qrcode";
 import {
@@ -12,13 +12,15 @@ import {
   Plus,
   Printer,
   Send,
+  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient } from "@/lib/supabase";
 import { useClinic } from "@/contexts/clinic-context";
+import { evaluateDrugSafety } from "@/lib/drug-safety";
 import { formatCurrencyTHB, formatThaiDate } from "@/lib/utils";
-import type { Product, TreatmentBundle, VisitItem } from "@/types/database";
+import type { PetSpecies, Product, TreatmentBundle, VisitItem } from "@/types/database";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +32,8 @@ interface PrescriptionPanelProps {
   visitStatus: string;
   petName: string;
   petHn: string;
+  petSpecies?: PetSpecies | string | null;
+  petBreed?: string | null;
   petWeightKg?: number | null;
   petAllergies?: string | null;
   ownerName: string;
@@ -44,6 +48,8 @@ export function PrescriptionPanel({
   visitStatus,
   petName,
   petHn,
+  petSpecies,
+  petBreed,
   petWeightKg,
   petAllergies,
   ownerName,
@@ -86,8 +92,74 @@ export function PrescriptionPanel({
   const [applyingBundle, setApplyingBundle] = useState(false);
 
   // Drug label print targets (single or batch all labels in 1 click)
+  type LabelPresetId = "a4_grid" | "80x50" | "70x40" | "60x40" | "50x30";
+  const LABEL_PRESET_KEY = "zervy_vet_label_preset_v1";
+  const LABEL_PRESETS: Record<
+    LabelPresetId,
+    { label: string; wMm: number; hMm: number; thermal: boolean; showQr: boolean; compact: boolean }
+  > = {
+    a4_grid: {
+      label: "A4 รวมทุกดวงหน้าเดียว (2 คอลัมน์)",
+      wMm: 86,
+      hMm: 50,
+      thermal: false,
+      showQr: true,
+      compact: false,
+    },
+    "80x50": {
+      label: "80 × 50 mm (เครื่องปริ้น Label มาตรฐาน)",
+      wMm: 80,
+      hMm: 50,
+      thermal: true,
+      showQr: true,
+      compact: false,
+    },
+    "70x40": {
+      label: "70 × 40 mm (Label กลาง)",
+      wMm: 70,
+      hMm: 40,
+      thermal: true,
+      showQr: true,
+      compact: true,
+    },
+    "60x40": {
+      label: "60 × 40 mm (Label เล็ก)",
+      wMm: 60,
+      hMm: 40,
+      thermal: true,
+      showQr: false,
+      compact: true,
+    },
+    "50x30": {
+      label: "50 × 30 mm (Label ซองยาจิ๋ว)",
+      wMm: 50,
+      hMm: 30,
+      thermal: true,
+      showQr: false,
+      compact: true,
+    },
+  };
+
   const [printLabelItems, setPrintLabelItems] = useState<VisitItem[]>([]);
+  const [labelPreviewOpen, setLabelPreviewOpen] = useState(false);
+  const [labelPreset, setLabelPreset] = useState<LabelPresetId>("80x50");
   const [labelQrUrl, setLabelQrUrl] = useState<string>("");
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const saved = window.localStorage.getItem(LABEL_PRESET_KEY) as LabelPresetId | null;
+    if (saved && saved in LABEL_PRESETS) {
+      setLabelPreset(saved);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function updateLabelPreset(next: LabelPresetId) {
+    setLabelPreset(next);
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(LABEL_PRESET_KEY, next);
+    }
+  }
 
   useEffect(() => {
     if (typeof window === "undefined" || !petHn || petHn === "-") {
@@ -307,9 +379,7 @@ export function PrescriptionPanel({
 
   function handlePrintLabel(item: VisitItem) {
     setPrintLabelItems([item]);
-    setTimeout(() => {
-      window.print();
-    }, 80);
+    setLabelPreviewOpen(true);
   }
 
   const labelableItems = items.filter(
@@ -327,11 +397,10 @@ export function PrescriptionPanel({
       return;
     }
     setPrintLabelItems(batchTargets);
-    toast.success(`เตรียมพิมพ์ฉลากยาทั้งหมด ${batchTargets.length} ดวง`);
-    setTimeout(() => {
-      window.print();
-    }, 100);
+    setLabelPreviewOpen(true);
   }
+
+  const activePreset = LABEL_PRESETS[labelPreset];
 
   async function handleSendToBilling() {
     const supabase = getSupabaseClient();
@@ -365,6 +434,22 @@ export function PrescriptionPanel({
   const subtotal = items.reduce((sum, item) => sum + Number(item.total_price ?? 0), 0);
   const isBilled = visitStatus === "billed";
   const isReadyForPayment = visitStatus === "ready_for_payment";
+
+  const selectedProductObj = products.find((p) => p.id === selectedProductId);
+  const drugSafetyAlerts = useMemo(
+    () =>
+      evaluateDrugSafety({
+        itemNames: [
+          ...items.map((it) => it.item_name),
+          ...(selectedProductObj ? [selectedProductObj.name] : []),
+        ],
+        species: petSpecies,
+        breed: petBreed,
+        weightKg: petWeightKg,
+        allergies: petAllergies,
+      }),
+    [items, selectedProductObj, petSpecies, petBreed, petWeightKg, petAllergies]
+  );
 
   return (
     <>
@@ -583,6 +668,37 @@ export function PrescriptionPanel({
           )}
 
           {/* Items Table */}
+          {/* Live Veterinary Drug Safety / Interaction Alerts */}
+          {drugSafetyAlerts.length > 0 && (
+            <div className="space-y-2" role="alert">
+              {drugSafetyAlerts.map((alert) => (
+                <div
+                  key={alert.id}
+                  className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${
+                    alert.severity === "critical"
+                      ? "border-red-300 bg-red-50 text-red-900"
+                      : "border-amber-300 bg-amber-50 text-amber-900"
+                  }`}
+                >
+                  <ShieldAlert
+                    className={`mt-0.5 h-4 w-4 shrink-0 ${
+                      alert.severity === "critical" ? "text-red-600" : "text-amber-600"
+                    }`}
+                  />
+                  <div className="min-w-0">
+                    <p className="font-bold">{alert.title}</p>
+                    <p className="mt-0.5 opacity-90">{alert.detail}</p>
+                    {alert.matchedItems.length > 0 && (
+                      <p className="mt-1 font-mono text-[11px] opacity-80">
+                        รายการที่เกี่ยวข้อง: {alert.matchedItems.join(" + ")}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {loading ? (
             <p className="py-4 text-center text-xs text-[#666666]">กำลังโหลด...</p>
           ) : items.length === 0 ? (
@@ -726,57 +842,273 @@ export function PrescriptionPanel({
         </div>
       )}
 
-      {/* Printable Drug Labels (Single or Batch Continuous 80mm x 50mm) */}
-      {printLabelItems.length > 0 && (
-        <div className="print-drug-label hidden print:block">
+      {/* Dynamic @page CSS so Thermal Label printers get exact roll size with zero margin, while A4 packs all stickers on 1 sheet */}
+      {printLabelItems.length > 0 && labelPreviewOpen && (
+        <style>{`
+          @media print {
+            @page {
+              size: ${activePreset.thermal ? `${activePreset.wMm}mm ${activePreset.hMm}mm` : "A4 portrait"};
+              margin: ${activePreset.thermal ? "0mm" : "8mm"};
+            }
+          }
+        `}</style>
+      )}
+
+      {/* Label Preview & Printer Size Selector Modal */}
+      {labelPreviewOpen && printLabelItems.length > 0 && (
+        <div
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/65 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="ตัวอย่างก่อนพิมพ์ฉลากยา"
+        >
+          <div className="sf-card flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E5E5] px-5 py-3.5">
+              <div>
+                <h4 className="text-sm font-bold text-[#042130]">
+                  พิมพ์ฉลากยา ({printLabelItems.length} ดวง)
+                </h4>
+                <p className="text-xs text-[#535862]">
+                  {activePreset.thermal
+                    ? `ขนาดเครื่องปริ้นสติ๊กเกอร์ ${activePreset.wMm} × ${activePreset.hMm} mm (ขอบ 0 mm · 1 ดวงต่อ 1 แผ่น)`
+                    : "จัดเรียง 2 คอลัมน์รวมทุกดวงในกระดาษ A4 แผ่นเดียว"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLabelPreviewOpen(false)}
+                className="rounded-lg border border-[#CCCCCC] px-3 py-1.5 text-xs font-semibold text-[#535862] hover:bg-[#F6F9FA]"
+              >
+                ปิด
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#E5E5E5] bg-[#F6F9FA] px-5 py-3">
+              <span className="text-xs font-semibold text-[#042130]">ขนาดกระดาษ:</span>
+              {(Object.keys(LABEL_PRESETS) as LabelPresetId[]).map((pid) => (
+                <button
+                  key={pid}
+                  type="button"
+                  onClick={() => updateLabelPreset(pid)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
+                    labelPreset === pid
+                      ? "bg-[#0F766E] text-white"
+                      : "border border-[#CBD5E1] bg-white text-[#042130] hover:border-[#0D9488]"
+                  }`}
+                >
+                  {LABEL_PRESETS[pid].label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex-1 overflow-y-auto bg-[#E2E8F0] p-5">
+              <div
+                className={
+                  activePreset.thermal
+                    ? "flex flex-col items-center gap-4"
+                    : "mx-auto grid max-w-[190mm] grid-cols-1 gap-4 rounded-lg bg-white p-4 shadow sm:grid-cols-2"
+                }
+              >
+                {printLabelItems.map((labelItem, idx) => (
+                  <div
+                    key={`preview-${labelItem.id}-${idx}`}
+                    style={{
+                      width: activePreset.thermal ? `${activePreset.wMm}mm` : "100%",
+                      height: `${activePreset.hMm}mm`,
+                    }}
+                    className="flex flex-col justify-between overflow-hidden rounded border border-black bg-white p-2 text-black shadow-sm"
+                  >
+                    <div className="border-b border-black pb-0.5">
+                      <div
+                        className={`flex items-center justify-between font-bold ${
+                          activePreset.compact ? "text-[8px]" : "text-[10px]"
+                        }`}
+                      >
+                        <span className="truncate">
+                          {settings.clinic_name || "Zervy Vet"} · ฉลากยา
+                          {printLabelItems.length > 1
+                            ? ` (${idx + 1}/${printLabelItems.length})`
+                            : ""}
+                        </span>
+                        <span className="shrink-0 pl-1">{formatThaiDate(new Date())}</span>
+                      </div>
+                      <p
+                        className={`truncate font-bold ${
+                          activePreset.compact ? "text-[9px]" : "text-[11px]"
+                        }`}
+                      >
+                        {petName} ({petHn}) · {ownerName}
+                      </p>
+                    </div>
+
+                    <div className="my-0.5 flex min-h-0 flex-1 items-center justify-between gap-1.5">
+                      <div className="min-w-0 flex-1 overflow-hidden">
+                        <p
+                          className={`font-bold leading-tight ${
+                            activePreset.compact ? "text-[10px]" : "text-[12px]"
+                          }`}
+                        >
+                          {labelItem.item_name} ({labelItem.quantity} {labelItem.unit})
+                        </p>
+                        <p
+                          className={`mt-0.5 leading-snug ${
+                            activePreset.compact ? "text-[9px]" : "text-[11px]"
+                          }`}
+                        >
+                          {labelItem.usage_instruction || "ใช้ตามสัตวแพทย์สั่ง"}
+                        </p>
+                        {labelItem.dosage_note && !activePreset.compact && (
+                          <p className="mt-0.5 text-[9.5px]">{labelItem.dosage_note}</p>
+                        )}
+                      </div>
+                      {activePreset.showQr && labelQrUrl && (
+                        <div className="flex shrink-0 flex-col items-center">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={labelQrUrl}
+                            alt={`QR ${petHn}`}
+                            className={
+                              activePreset.compact
+                                ? "h-[11mm] w-[11mm] object-contain"
+                                : "h-[14mm] w-[14mm] object-contain"
+                            }
+                          />
+                          {!activePreset.compact && (
+                            <span className="mt-0.5 text-[6px] font-semibold">
+                              สแกนดูประวัติ
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      className={`truncate border-t border-black pt-0.5 ${
+                        activePreset.compact ? "text-[7px]" : "text-[8.5px]"
+                      }`}
+                    >
+                      เคส {visitNo} · เก็บให้พ้นมือเด็กและแสงแดด
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E5E5E5] bg-white px-5 py-3">
+              <p className="text-[11px] text-[#535862]">
+                ทิป: ตอนหน้าพิมพ์เด้ง ให้ตั้ง <strong>Margins = None</strong> และปิด Headers/Footers
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setLabelPreviewOpen(false)}
+                >
+                  ยกเลิก
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    window.print();
+                  }}
+                >
+                  <Printer className="h-4 w-4" />
+                  สั่งพิมพ์ ({printLabelItems.length} ดวง)
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Printable Drug Labels (Thermal roll OR A4 single-page 2-col grid) */}
+      {printLabelItems.length > 0 && labelPreviewOpen && (
+        <div
+          className={`print-drug-label hidden print:block ${
+            activePreset.thermal ? "" : "a4-grid"
+          }`}
+        >
           {printLabelItems.map((labelItem, idx) => (
             <div
               key={`${labelItem.id}-${idx}`}
-              className="print-sticker-page flex h-[50mm] w-[80mm] flex-col justify-between border border-black p-2 text-black"
+              style={{
+                width: activePreset.thermal ? `${activePreset.wMm}mm` : "100%",
+                height: `${activePreset.hMm}mm`,
+                padding: activePreset.compact ? "1.5mm 2mm" : "2.5mm 3mm",
+              }}
+              className={`print-sticker-page flex flex-col justify-between border border-black text-black ${
+                activePreset.thermal ? "thermal" : ""
+              }`}
             >
-              <div className="border-b border-black pb-1">
-                <div className="flex items-center justify-between text-[10px] font-bold">
-                  <span>
+              <div className="border-b border-black pb-0.5">
+                <div
+                  className={`flex items-center justify-between font-bold ${
+                    activePreset.compact ? "text-[8px]" : "text-[10px]"
+                  }`}
+                >
+                  <span className="truncate">
                     {settings.clinic_name || "Zervy Vet"} · ฉลากยา
                     {printLabelItems.length > 1
                       ? ` (${idx + 1}/${printLabelItems.length})`
                       : ""}
                   </span>
-                  <span>{formatThaiDate(new Date())}</span>
+                  <span className="shrink-0 pl-1">{formatThaiDate(new Date())}</span>
                 </div>
-                <p className="text-[11px] font-bold">
+                <p
+                  className={`truncate font-bold ${
+                    activePreset.compact ? "text-[9px]" : "text-[11px]"
+                  }`}
+                >
                   {petName} ({petHn}) · {ownerName}
                 </p>
               </div>
 
-              <div className="my-1 flex flex-1 items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[12px] font-bold leading-tight">
+              <div className="my-0.5 flex min-h-0 flex-1 items-center justify-between gap-1.5">
+                <div className="min-w-0 flex-1 overflow-hidden">
+                  <p
+                    className={`font-bold leading-tight ${
+                      activePreset.compact ? "text-[10px]" : "text-[12px]"
+                    }`}
+                  >
                     {labelItem.item_name} ({labelItem.quantity} {labelItem.unit})
                   </p>
-                  <p className="mt-0.5 text-[11px] leading-snug">
+                  <p
+                    className={`mt-0.5 leading-snug ${
+                      activePreset.compact ? "text-[9px]" : "text-[11px]"
+                    }`}
+                  >
                     {labelItem.usage_instruction || "ใช้ตามสัตวแพทย์สั่ง"}
                   </p>
-                  {labelItem.dosage_note && (
-                    <p className="mt-0.5 text-[10px]">{labelItem.dosage_note}</p>
+                  {labelItem.dosage_note && !activePreset.compact && (
+                    <p className="mt-0.5 text-[9.5px]">{labelItem.dosage_note}</p>
                   )}
                 </div>
-                {labelQrUrl && (
+                {activePreset.showQr && labelQrUrl && (
                   <div className="flex shrink-0 flex-col items-center">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={labelQrUrl}
                       alt={`QR ${petHn}`}
-                      className="h-[15mm] w-[15mm] object-contain"
+                      className={
+                        activePreset.compact
+                          ? "h-[11mm] w-[11mm] object-contain"
+                          : "h-[14mm] w-[14mm] object-contain"
+                      }
                     />
-                    <span className="mt-0.5 text-[6px] font-semibold">
-                      สแกนดูประวัติ
-                    </span>
+                    {!activePreset.compact && (
+                      <span className="mt-0.5 text-[6px] font-semibold">
+                        สแกนดูประวัติ
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
 
-              <div className="border-t border-black pt-0.5 text-[9px]">
+              <div
+                className={`truncate border-t border-black pt-0.5 ${
+                  activePreset.compact ? "text-[7px]" : "text-[8.5px]"
+                }`}
+              >
                 เคส {visitNo} · เก็บให้พ้นมือเด็กและแสงแดด
               </div>
             </div>

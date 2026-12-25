@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Database,
   Download,
@@ -11,18 +11,22 @@ import {
   Printer,
   RefreshCw,
   Trash2,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { nextDocNo } from "@/lib/enterprise-tx";
+import {
+  buildRdPrepLines,
+  calcVat7,
+  calcWhtAmount,
+  computeMonthlyPp30Summary,
+} from "@/lib/accounting-calc";
 import { useClinic } from "@/contexts/clinic-context";
 import { exportMonthlyAccountingExcel } from "@/lib/accounting-excel";
 import { PAYMENT_STATUS_TH } from "@/lib/labels";
 import { formatCurrencyTHB, formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type {
   Invoice,
-  Owner,
   PurchaseTaxRecord,
   TaxCreditNote,
   VisitItem,
@@ -34,16 +38,16 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
+  AccountingModals,
+  type InvoiceWithOwner,
+} from "./accounting-modals";
+import {
   CreditNoteSheet,
   FullTaxInvoiceSheet,
   InputVatReportSheet,
   OutputVatReportSheet,
   Wht50TawiSheet,
 } from "./tax-print-sheets";
-
-interface InvoiceWithOwner extends Invoice {
-  owners?: Pick<Owner, "full_name" | "phone" | "address"> | null;
-}
 
 type PrintDoc =
   | {
@@ -79,6 +83,8 @@ export function AccountingView() {
   const [printDoc, setPrintDoc] = useState<PrintDoc | null>(null);
   const [taxIdOverrides, setTaxIdOverrides] = useState<Record<string, string>>({});
   const [savedOwnerTaxIds, setSavedOwnerTaxIds] = useState<Record<string, string>>({});
+  const ownerTaxIdSupportedRef = useRef(true);
+  const taxIdSaveTimersRef = useRef<Record<string, number>>({});
 
   // Non-VAT General Expense Form
   const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -158,9 +164,12 @@ export function AccountingView() {
     const startIso = `${startDate}T00:00:00+07:00`;
     const endIso = `${endDate}T23:59:59+07:00`;
 
+    const selectCols = ownerTaxIdSupportedRef.current
+      ? "*, owners:owner_id (full_name, phone, address, tax_id)"
+      : "*, owners:owner_id (full_name, phone, address)";
     let invQ = supabase
       .from("invoices")
-      .select("*, owners:owner_id (full_name, phone, address)")
+      .select(selectCols)
       .gte("issued_at", startIso)
       .lte("issued_at", endIso)
       .order("issued_at", { ascending: true });
@@ -183,7 +192,7 @@ export function AccountingView() {
       whtQ = whtQ.eq("branch_id", activeBranchId);
     }
 
-    const [invRes, cnRes, ptRes, whtRes] = await Promise.all([
+    const [invResInit, cnRes, ptRes, whtRes] = await Promise.all([
       invQ,
       supabase
         .from("tax_credit_notes")
@@ -195,7 +204,22 @@ export function AccountingView() {
       whtQ,
     ]);
 
-    const monthInvoices = (!invRes.error ? (invRes.data ?? []) : []) as InvoiceWithOwner[];
+    let invRes = invResInit;
+    if (invRes.error && invRes.error.message.includes("tax_id")) {
+      ownerTaxIdSupportedRef.current = false;
+      let retryQ = supabase
+        .from("invoices")
+        .select("*, owners:owner_id (full_name, phone, address)")
+        .gte("issued_at", startIso)
+        .lte("issued_at", endIso)
+        .order("issued_at", { ascending: true });
+      if (activeBranchId !== "all") {
+        retryQ = retryQ.eq("branch_id", activeBranchId);
+      }
+      invRes = await retryQ;
+    }
+
+    const monthInvoices = (!invRes.error ? (invRes.data ?? []) : []) as unknown as InvoiceWithOwner[];
     setInvoices(monthInvoices);
 
     // ดึงเฉพาะรายการสินค้าของบิลในเดือนที่เลือก ป้องกันติดเพดาน 1,000 แถวเมื่อข้อมูลสะสมหลายพันเคส
@@ -226,7 +250,7 @@ export function AccountingView() {
     void loadTaxData();
   }, [loadTaxData]);
 
-  // Load saved customer Tax IDs (13-digit) from localStorage
+  // Load fallback cached customer Tax IDs (13-digit) from localStorage
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
@@ -235,13 +259,23 @@ export function AccountingView() {
     } catch {
       // ignore
     }
+    const timers = taxIdSaveTimersRef.current;
+    return () => {
+      for (const timer of Object.values(timers)) {
+        window.clearTimeout(timer);
+      }
+    };
   }, []);
 
   function updateCustomerTaxId(inv: InvoiceWithOwner, value: string) {
     setTaxIdOverrides((prev) => ({ ...prev, [inv.id]: value }));
-    if (inv.owner_id && typeof window !== "undefined") {
-      setSavedOwnerTaxIds((prev) => {
-        const next = { ...prev, [inv.owner_id]: value.trim() };
+    const ownerId = inv.owner_id;
+    const trimmed = value.trim();
+    if (!ownerId) return;
+
+    setSavedOwnerTaxIds((prev) => {
+      const next = { ...prev, [ownerId]: trimmed };
+      if (typeof window !== "undefined") {
         try {
           window.localStorage.setItem(
             "zervy_vet_owner_tax_ids_v1",
@@ -250,70 +284,65 @@ export function AccountingView() {
         } catch {
           // ignore
         }
-        return next;
-      });
-    }
+      }
+      return next;
+    });
+
+    if (!ownerTaxIdSupportedRef.current) return;
+    const existingTimer = taxIdSaveTimersRef.current[ownerId];
+    if (existingTimer) window.clearTimeout(existingTimer);
+
+    taxIdSaveTimersRef.current[ownerId] = window.setTimeout(() => {
+      const supabase = getSupabaseClient();
+      if (!supabase) return;
+      void supabase
+        .from("owners")
+        .update({ tax_id: trimmed || null, updated_at: new Date().toISOString() })
+        .eq("id", ownerId)
+        .then(({ error }) => {
+          if (error && error.message.includes("tax_id")) {
+            ownerTaxIdSupportedRef.current = false;
+          }
+        });
+    }, 600);
   }
 
   function getCustomerTaxId(inv: InvoiceWithOwner): string {
     if (taxIdOverrides[inv.id] !== undefined) return taxIdOverrides[inv.id];
+    if (inv.owners?.tax_id) return inv.owners.tax_id;
     if (inv.owner_id && savedOwnerTaxIds[inv.owner_id]) {
       return savedOwnerTaxIds[inv.owner_id];
     }
     return "";
   }
 
-  // Separate VAT Purchase Taxes (for PP30) vs Non-VAT General Expenses
-  const vatPurchaseTaxes = useMemo(
-    () => purchaseTaxes.filter((p) => Number(p.vat_amount ?? 0) > 0),
-    [purchaseTaxes]
-  );
-  const nonVatExpenses = useMemo(
-    () => purchaseTaxes.filter((p) => Number(p.vat_amount ?? 0) === 0),
-    [purchaseTaxes]
-  );
-
-  // Monthly PP30 Calculations
-  const activeInvoices = useMemo(
-    () => invoices.filter((i) => i.payment_status === "paid"),
-    [invoices]
-  );
-  const grossOutputVat = activeInvoices.reduce(
-    (s, i) => s + Number(i.vat_amount ?? 0),
-    0
-  );
-  const grossOutputTotal = activeInvoices.reduce(
-    (s, i) => s + Number(i.grand_total ?? 0),
-    0
-  );
-  const grossOutputBeforeVat = Number((grossOutputTotal - grossOutputVat).toFixed(2));
-
-  const totalCnBeforeVat = creditNotes.reduce(
-    (s, c) => s + Number(c.before_vat ?? 0),
-    0
-  );
-  const totalCnVat = creditNotes.reduce((s, c) => s + Number(c.vat_amount ?? 0), 0);
-  const netOutputBeforeVat = Number(
-    Math.max(0, grossOutputBeforeVat - totalCnBeforeVat).toFixed(2)
-  );
-  const netOutputVat = Number(Math.max(0, grossOutputVat - totalCnVat).toFixed(2));
-
-  const totalInputVat = vatPurchaseTaxes.reduce(
-    (s, p) => s + Number(p.vat_amount ?? 0),
-    0
-  );
-  const totalInputBeforeVat = vatPurchaseTaxes.reduce(
-    (s, p) => s + Number(p.before_vat ?? 0),
-    0
-  );
-  const totalNonVatExpenses = nonVatExpenses.reduce(
-    (s, p) => s + Number(p.total_amount ?? 0),
-    0
+  const pp30Summary = useMemo(
+    () =>
+      computeMonthlyPp30Summary({
+        invoices,
+        creditNotes,
+        purchaseTaxes,
+        whtList,
+      }),
+    [invoices, creditNotes, purchaseTaxes, whtList]
   );
 
-  // PP30 Net = Output VAT - Input VAT
-  const pp30Net = Number((netOutputVat - totalInputVat).toFixed(2));
-  const totalWhtAmount = whtList.reduce((s, w) => s + Number(w.wht_amount ?? 0), 0);
+  const {
+    vatPurchaseTaxes,
+    nonVatExpenses,
+    activeInvoices,
+    grossOutputVat,
+    grossOutputBeforeVat,
+    totalCnBeforeVat,
+    totalCnVat,
+    netOutputBeforeVat,
+    netOutputVat,
+    totalInputVat,
+    totalInputBeforeVat,
+    totalNonVatExpenses,
+    pp30Net,
+    totalWhtAmount,
+  } = pp30Summary;
 
   async function handleAddNonVatExpense(e: React.FormEvent) {
     e.preventDefault();
@@ -358,35 +387,13 @@ export function AccountingView() {
   }
 
   function handleExportRdPrep(formType: WhtFormType) {
-    const rows = whtList.filter((w) => w.form_type === formType);
-    if (rows.length === 0) {
+    const lines = buildRdPrepLines(whtList, formType);
+    if (lines.length === 0) {
       toast.error(
         `ไม่มีรายการ ${formType === "pnd3" ? "ภ.ง.ด.3" : "ภ.ง.ด.53"} ในเดือน ${monthStr}`
       );
       return;
     }
-
-    // Pipe-delimited format compatible with Thai Revenue Department RD Prep import
-    const lines = rows.map((w, idx) => {
-      const [y, m, d] = (w.payment_date || "").slice(0, 10).split("-");
-      const thaiDate = y && m && d ? `${d}/${m}/${Number(y) + 543}` : "";
-      const cleanTaxId = (w.payee_tax_id || "").replace(/\D/g, "");
-      const cleanName = (w.payee_name || "").replace(/\|/g, " ").trim();
-      const cleanAddr = (w.payee_address || "-").replace(/\|/g, " ").trim();
-      const cleanIncome = (w.income_type || "ค่าบริการ").replace(/\|/g, " ").trim();
-      return [
-        idx + 1,
-        cleanTaxId,
-        cleanName,
-        cleanAddr,
-        thaiDate,
-        cleanIncome,
-        Number(w.wht_rate ?? 3).toFixed(2),
-        Number(w.gross_amount ?? 0).toFixed(2),
-        Number(w.wht_amount ?? 0).toFixed(2),
-        "1", // 1 = หัก ณ ที่จ่าย
-      ].join("|");
-    });
 
     const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {
       type: "text/plain;charset=utf-8",
@@ -434,7 +441,7 @@ export function AccountingView() {
         invoice_id: cnModalInv.id,
         ref_invoice_no: cnModalInv.invoice_no,
         customer_name: cnModalInv.owners?.full_name ?? "ลูกค้าทั่วไป",
-        customer_tax_id: taxIdOverrides[cnModalInv.id] || null,
+        customer_tax_id: getCustomerTaxId(cnModalInv) || null,
         reason: cnReason.trim(),
         before_vat: beforeVat,
         vat_amount: vat,
@@ -468,8 +475,7 @@ export function AccountingView() {
 
     setSavingPt(true);
     try {
-      const vat = Number((before * 0.07).toFixed(2));
-      const total = Number((before + vat).toFixed(2));
+      const { vat, total } = calcVat7(before);
 
       const { error } = await supabase.from("purchase_tax_records").insert({
         branch_id: activeBranchId === "all" ? null : activeBranchId,
@@ -515,7 +521,7 @@ export function AccountingView() {
         fallback: () =>
           `WHT-${yyyymmdd}-${String(whtList.length + 1).padStart(3, "0")}`,
       });
-      const whtAmt = Number(((gross * rate) / 100).toFixed(2));
+      const whtAmt = calcWhtAmount(gross, rate);
 
       const { error } = await supabase.from("wht_certificates").insert({
         branch_id: activeBranchId === "all" ? null : activeBranchId,
@@ -565,8 +571,7 @@ export function AccountingView() {
 
     setSavingEditPt(true);
     try {
-      const vat = Number((before * 0.07).toFixed(2));
-      const total = Number((before + vat).toFixed(2));
+      const { vat, total } = calcVat7(before);
 
       const { error } = await supabase
         .from("purchase_tax_records")
@@ -624,7 +629,7 @@ export function AccountingView() {
 
     setSavingEditWht(true);
     try {
-      const whtAmt = Number(((gross * rate) / 100).toFixed(2));
+      const whtAmt = calcWhtAmount(gross, rate);
 
       const { error } = await supabase
         .from("wht_certificates")
@@ -705,6 +710,10 @@ export function AccountingView() {
 
   async function handleExportAccountingExcel() {
     try {
+      const mergedTaxIds: Record<string, string> = {};
+      for (const inv of invoices) {
+        mergedTaxIds[inv.id] = getCustomerTaxId(inv);
+      }
       await exportMonthlyAccountingExcel({
         monthStr,
         settings,
@@ -712,7 +721,7 @@ export function AccountingView() {
         creditNotes,
         purchaseTaxes,
         whtList,
-        taxIdOverrides,
+        taxIdOverrides: mergedTaxIds,
       });
       toast.success(`ส่งออกไฟล์ Excel รายงานภาษีคลินิก_${monthStr}.xlsx (4 ชีต) แล้ว`);
     } catch (err) {
@@ -1639,320 +1648,54 @@ export function AccountingView() {
         </div>
       )}
 
-      {/* Modal: Issue Credit Note */}
-      {cnModalInv && (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/60 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="sf-card w-full max-w-md rounded-2xl bg-white p-6">
-            <div className="flex items-center justify-between border-b border-[#E5E5E5] pb-3">
-              <h4 className="text-base font-bold text-[#042130]">
-                ออกใบลดหนี้ (CN) · อ้างอิง {cnModalInv.invoice_no}
-              </h4>
-              <button
-                type="button"
-                onClick={() => setCnModalInv(null)}
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleIssueCreditNote} className="mt-4 space-y-4">
-              <p className="text-xs text-[#535862]">
-                ยอดใบลดหนี้: <strong>{formatCurrencyTHB(Number(cnModalInv.grand_total))}</strong>{" "}
-                (รวม VAT {formatCurrencyTHB(Number(cnModalInv.vat_amount))})
-              </p>
-              <div>
-                <label className="mb-1 block text-xs font-semibold">
-                  สาเหตุการออกใบลดหนี้ *
-                </label>
-                <Input
-                  required
-                  value={cnReason}
-                  onChange={(e) => setCnReason(e.target.value)}
-                />
-              </div>
-              <div className="flex justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setCnModalInv(null)}
-                >
-                  ยกเลิก
-                </Button>
-                <Button type="submit" disabled={savingCn}>
-                  {savingCn ? "กำลังบันทึก..." : "ยืนยันออกใบลดหนี้"}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Edit Purchase Tax Record */}
-      {editingPt && (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="แก้ไขรายการภาษีซื้อ"
-        >
-          <div className="sf-card w-full max-w-lg rounded-2xl bg-white p-6">
-            <div className="flex items-center justify-between border-b border-[#E5E5E5] pb-3">
-              <h4 className="text-base font-bold text-[#042130]">
-                แก้ไขใบกำกับภาษีซื้อ
-              </h4>
-              <button
-                type="button"
-                onClick={() => setEditingPt(null)}
-                aria-label="ปิด"
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleUpdatePurchaseTax} className="mt-4 space-y-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">วันที่ใบกำกับ *</label>
-                  <Input
-                    required
-                    type="date"
-                    value={editPtDate}
-                    onChange={(e) => setEditPtDate(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">เลขที่ใบกำกับ *</label>
-                  <Input
-                    required
-                    value={editPtInvNo}
-                    onChange={(e) => setEditPtInvNo(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">ผู้ขาย / ซัพพลายเออร์ *</label>
-                  <Input
-                    required
-                    value={editPtVendor}
-                    onChange={(e) => setEditPtVendor(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">Tax ID 13 หลัก</label>
-                  <Input
-                    value={editPtVendorTaxId}
-                    onChange={(e) => setEditPtVendorTaxId(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">ยอดก่อน VAT (บาท) *</label>
-                  <Input
-                    required
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    value={editPtBeforeVat}
-                    onChange={(e) => setEditPtBeforeVat(e.target.value)}
-                  />
-                </div>
-                <div className="flex flex-col justify-end rounded-lg bg-[#F6F9FA] px-3 py-2 text-xs">
-                  <span className="text-[#666666]">VAT 7% คำนวณใหม่</span>
-                  <span className="font-bold text-[#0F766E]">
-                    {formatCurrencyTHB(Number(((Number(editPtBeforeVat) || 0) * 0.07).toFixed(2)))}
-                  </span>
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold">รายละเอียด</label>
-                <Input
-                  value={editPtDesc}
-                  onChange={(e) => setEditPtDesc(e.target.value)}
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <Button type="button" variant="outline" onClick={() => setEditingPt(null)}>
-                  ยกเลิก
-                </Button>
-                <Button type="submit" disabled={savingEditPt}>
-                  {savingEditPt ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Edit WHT 50 ทวิ */}
-      {editingWht && (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="แก้ไขหนังสือรับรอง 50 ทวิ"
-        >
-          <div className="sf-card max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6">
-            <div className="flex items-center justify-between border-b border-[#E5E5E5] pb-3">
-              <h4 className="text-base font-bold text-[#042130]">
-                แก้ไข 50 ทวิ · {editingWht.cert_no}
-              </h4>
-              <button
-                type="button"
-                onClick={() => setEditingWht(null)}
-                aria-label="ปิด"
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[#535862] hover:bg-[#ECF1F5]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={handleUpdateWht} className="mt-4 space-y-3">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">วันที่จ่ายเงิน *</label>
-                  <Input
-                    required
-                    type="date"
-                    value={editWhtDate}
-                    onChange={(e) => setEditWhtDate(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">แบบยื่น</label>
-                  <select
-                    value={editWhtFormType}
-                    onChange={(e) => setEditWhtFormType(e.target.value as WhtFormType)}
-                    className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-3 text-sm"
-                  >
-                    <option value="pnd3">ภ.ง.ด.3 (บุคคลธรรมดา)</option>
-                    <option value="pnd53">ภ.ง.ด.53 (นิติบุคคล)</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">ชื่อผู้รับเงิน *</label>
-                  <Input
-                    required
-                    value={editWhtPayee}
-                    onChange={(e) => setEditWhtPayee(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">เลขบัตร / Tax ID *</label>
-                  <Input
-                    required
-                    value={editWhtTaxId}
-                    onChange={(e) => setEditWhtTaxId(e.target.value)}
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold">ประเภทเงินได้ *</label>
-                <Input
-                  required
-                  value={editWhtIncome}
-                  onChange={(e) => setEditWhtIncome(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold">ที่อยู่ผู้รับเงิน</label>
-                <Input
-                  value={editWhtAddr}
-                  onChange={(e) => setEditWhtAddr(e.target.value)}
-                />
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">ยอดจ่าย (บาท) *</label>
-                  <Input
-                    required
-                    type="number"
-                    min="1"
-                    step="0.01"
-                    value={editWhtGross}
-                    onChange={(e) => setEditWhtGross(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold">อัตราหัก (%)</label>
-                  <select
-                    value={editWhtRate}
-                    onChange={(e) => setEditWhtRate(e.target.value)}
-                    className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-2 text-sm"
-                  >
-                    <option value="1">1%</option>
-                    <option value="2">2%</option>
-                    <option value="3">3%</option>
-                    <option value="5">5%</option>
-                  </select>
-                </div>
-                <div className="flex flex-col justify-end rounded-lg bg-[#F6F9FA] px-3 py-2 text-xs">
-                  <span className="text-[#666666]">ยอดหักใหม่</span>
-                  <span className="font-bold text-[#0F766E]">
-                    {formatCurrencyTHB(
-                      Number(
-                        (
-                          ((Number(editWhtGross) || 0) * (Number(editWhtRate) || 0)) /
-                          100
-                        ).toFixed(2)
-                      )
-                    )}
-                  </span>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <Button type="button" variant="outline" onClick={() => setEditingWht(null)}>
-                  ยกเลิก
-                </Button>
-                <Button type="submit" disabled={savingEditWht}>
-                  {savingEditWht ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}
-                </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Modal: Delete Confirmation */}
-      {deleteTarget && (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-[#042130]/60 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="ยืนยันการลบรายการภาษี"
-        >
-          <div className="sf-card w-full max-w-sm rounded-2xl bg-white p-6">
-            <h4 className="text-base font-bold text-red-700">ยืนยันการลบรายการ</h4>
-            <p className="mt-2 text-xs text-[#535862]">
-              ต้องการลบ <strong>{deleteTarget.label}</strong> ออกจากระบบใช่หรือไม่?
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setDeleteTarget(null)}
-                disabled={deleting}
-              >
-                ยกเลิก
-              </Button>
-              <Button
-                type="button"
-                variant="navy"
-                onClick={() => void handleConfirmDelete()}
-                disabled={deleting}
-              >
-                {deleting ? "กำลังลบ..." : "ยืนยันลบ"}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AccountingModals
+        cnModalInv={cnModalInv}
+        cnReason={cnReason}
+        savingCn={savingCn}
+        onCnReasonChange={setCnReason}
+        onCloseCn={() => setCnModalInv(null)}
+        onSubmitCn={handleIssueCreditNote}
+        editingPt={editingPt}
+        editPtDate={editPtDate}
+        editPtInvNo={editPtInvNo}
+        editPtVendor={editPtVendor}
+        editPtVendorTaxId={editPtVendorTaxId}
+        editPtDesc={editPtDesc}
+        editPtBeforeVat={editPtBeforeVat}
+        savingEditPt={savingEditPt}
+        onEditPtDateChange={setEditPtDate}
+        onEditPtInvNoChange={setEditPtInvNo}
+        onEditPtVendorChange={setEditPtVendor}
+        onEditPtVendorTaxIdChange={setEditPtVendorTaxId}
+        onEditPtDescChange={setEditPtDesc}
+        onEditPtBeforeVatChange={setEditPtBeforeVat}
+        onCloseEditPt={() => setEditingPt(null)}
+        onSubmitEditPt={handleUpdatePurchaseTax}
+        editingWht={editingWht}
+        editWhtDate={editWhtDate}
+        editWhtFormType={editWhtFormType}
+        editWhtPayee={editWhtPayee}
+        editWhtTaxId={editWhtTaxId}
+        editWhtAddr={editWhtAddr}
+        editWhtIncome={editWhtIncome}
+        editWhtGross={editWhtGross}
+        editWhtRate={editWhtRate}
+        savingEditWht={savingEditWht}
+        onEditWhtDateChange={setEditWhtDate}
+        onEditWhtFormTypeChange={setEditWhtFormType}
+        onEditWhtPayeeChange={setEditWhtPayee}
+        onEditWhtTaxIdChange={setEditWhtTaxId}
+        onEditWhtAddrChange={setEditWhtAddr}
+        onEditWhtIncomeChange={setEditWhtIncome}
+        onEditWhtGrossChange={setEditWhtGross}
+        onEditWhtRateChange={setEditWhtRate}
+        onCloseEditWht={() => setEditingWht(null)}
+        onSubmitEditWht={handleUpdateWht}
+        deleteTarget={deleteTarget}
+        deleting={deleting}
+        onCloseDelete={() => setDeleteTarget(null)}
+        onConfirmDelete={() => void handleConfirmDelete()}
+      />
 
       {/* OFFICIAL A4 PRINT TEMPLATES (Single, Batch Monthly, PP30, Input VAT, CN, 50 ทวิ) */}
       {printDoc && (
@@ -1981,7 +1724,7 @@ export function AccountingView() {
                   items={inv.visit_id ? (itemsByVisitId.get(inv.visit_id) ?? []) : []}
                   settings={settings}
                   copyLabel="สำเนา / ส่งสำนักงานบัญชี"
-                  customerTaxId={taxIdOverrides[inv.id] ?? ""}
+                  customerTaxId={getCustomerTaxId(inv)}
                 />
               ))}
             </div>

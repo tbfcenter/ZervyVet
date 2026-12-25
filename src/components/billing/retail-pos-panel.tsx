@@ -18,7 +18,8 @@ import {
   User,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getSupabaseClient } from "@/lib/supabase";
+import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { useRealtimeTable } from "@/lib/use-realtime-table";
 import {
   buildPaymentBreakdown,
   checkoutPosInvoiceTx,
@@ -29,6 +30,7 @@ import type {
   Invoice,
   Owner,
   PaymentMethod,
+  PosParkedBill,
   Product,
   ProductCategory,
 } from "@/types/database";
@@ -103,6 +105,8 @@ export function RetailPosPanel({
   const [cashReceived, setCashReceived] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  const configured = isSupabaseConfigured();
+  const useLocalParkedRef = useRef(false);
   const [parkedBills, setParkedBills] = useState<ParkedBill[]>([]);
   const [lastReceipt, setLastReceipt] = useState<{
     invoice: Invoice;
@@ -111,27 +115,98 @@ export function RetailPosPanel({
     tierLabel: string;
   } | null>(null);
 
-  // Load parked bills from localStorage
-  useEffect(() => {
-    if (typeof window === "undefined") return;
+  const readLocalParkedBills = useCallback((): ParkedBill[] => {
+    if (typeof window === "undefined") return [];
     try {
       const raw = window.localStorage.getItem(PARKED_BILLS_KEY);
-      if (raw) setParkedBills(JSON.parse(raw) as ParkedBill[]);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as ParkedBill[]) : [];
     } catch {
-      // Ignore invalid JSON
+      return [];
     }
   }, []);
 
-  const persistParkedBills = useCallback((next: ParkedBill[]) => {
-    setParkedBills(next);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(PARKED_BILLS_KEY, JSON.stringify(next));
-      } catch {
-        // Ignore quota errors
-      }
+  const writeLocalParkedBills = useCallback((next: ParkedBill[]) => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(PARKED_BILLS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota errors
     }
   }, []);
+
+  const mapRowToParkedBill = useCallback((row: PosParkedBill): ParkedBill => {
+    const tier =
+      row.price_tier === "wholesale10" ||
+      row.price_tier === "wholesale15" ||
+      row.price_tier === "custom"
+        ? row.price_tier
+        : "retail";
+    return {
+      id: row.id,
+      label: row.label,
+      ownerId: row.owner_id ?? "",
+      priceTier: tier,
+      customDiscountPct: row.custom_discount_pct ?? "20",
+      extraDiscount: row.extra_discount ?? "0",
+      items: Array.isArray(row.items_json)
+        ? (row.items_json as unknown as CartLine[])
+        : [],
+      parkedAt: row.parked_at ?? row.created_at,
+    };
+  }, []);
+
+  const loadParkedBills = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase || useLocalParkedRef.current) {
+      setParkedBills(readLocalParkedBills());
+      return;
+    }
+    let query = supabase
+      .from("pos_parked_bills")
+      .select("*")
+      .order("parked_at", { ascending: false });
+    if (activeBranchId !== "all") {
+      query = query.eq("branch_id", activeBranchId);
+    }
+    const { data, error } = await query;
+    if (error) {
+      if (
+        error.message.includes("pos_parked_bills") ||
+        error.message.includes("does not exist") ||
+        error.code === "PGRST205" ||
+        error.code === "42P01"
+      ) {
+        useLocalParkedRef.current = true;
+        setParkedBills(readLocalParkedBills());
+      }
+      return;
+    }
+    const mapped = ((data ?? []) as PosParkedBill[]).map(mapRowToParkedBill);
+    setParkedBills(mapped);
+    writeLocalParkedBills(mapped);
+  }, [activeBranchId, mapRowToParkedBill, readLocalParkedBills, writeLocalParkedBills]);
+
+  useEffect(() => {
+    void loadParkedBills();
+  }, [loadParkedBills]);
+
+  useRealtimeTable({
+    channelName: `zervy-pos-parked-${activeBranchId}`,
+    tables: ["pos_parked_bills"],
+    onChange: loadParkedBills,
+    pollIntervalMs: 20000,
+    enabled: configured,
+  });
+
+  const persistParkedBillsLocal = useCallback(
+    (next: ParkedBill[]) => {
+      setParkedBills(next);
+      writeLocalParkedBills(next);
+    },
+    [writeLocalParkedBills]
+  );
 
   // Load products & owners
   const loadCatalog = useCallback(async () => {
@@ -233,7 +308,7 @@ export function RetailPosPanel({
     barcodeRef.current?.focus();
   }
 
-  const handleParkBill = useCallback(() => {
+  const handleParkBill = useCallback(async () => {
     if (cart.length === 0) {
       toast.info("ยังไม่มีสินค้าในตะกร้าสำหรับพักบิล");
       return;
@@ -243,17 +318,61 @@ export function RetailPosPanel({
       parkLabel.trim() ||
       owner?.full_name ||
       `บิลพัก #${parkedBills.length + 1}`;
-    const nextBill: ParkedBill = {
+    const snapshotItems = [...cart];
+    const parkedAt = new Date().toISOString();
+    const localBill: ParkedBill = {
       id: `park-${Date.now()}`,
       label,
       ownerId: selectedOwnerId,
       priceTier,
       customDiscountPct,
       extraDiscount,
-      items: cart,
-      parkedAt: new Date().toISOString(),
+      items: snapshotItems,
+      parkedAt,
     };
-    persistParkedBills([nextBill, ...parkedBills]);
+
+    const supabase = getSupabaseClient();
+    let savedBill = localBill;
+    if (supabase && !useLocalParkedRef.current) {
+      const branchIdVal =
+        activeBranchId === "all" ? (currentStaff.branch_id ?? null) : activeBranchId;
+      const { data, error } = await supabase
+        .from("pos_parked_bills")
+        .insert({
+          branch_id: branchIdVal,
+          label,
+          owner_id: selectedOwnerId || null,
+          price_tier: priceTier,
+          custom_discount_pct: customDiscountPct,
+          extra_discount: extraDiscount,
+          items_json: snapshotItems,
+          parked_by: currentStaff.full_name,
+          parked_at: parkedAt,
+        })
+        .select("*")
+        .single();
+
+      if (error) {
+        if (
+          error.message.includes("pos_parked_bills") ||
+          error.message.includes("does not exist") ||
+          error.code === "PGRST205" ||
+          error.code === "42P01"
+        ) {
+          useLocalParkedRef.current = true;
+          toast.warning(
+            "พักบิลไว้ในเครื่องนี้แล้ว (รัน migration_phase5_sync_and_hardening.sql เพื่อซิงก์ข้ามเคาน์เตอร์)"
+          );
+        } else {
+          toast.error(`พักบิลไม่สำเร็จ: ${error.message}`);
+          return;
+        }
+      } else if (data) {
+        savedBill = mapRowToParkedBill(data as PosParkedBill);
+      }
+    }
+
+    persistParkedBillsLocal([savedBill, ...parkedBills]);
     setCart([]);
     setSelectedOwnerId("");
     setParkLabel("");
@@ -269,7 +388,11 @@ export function RetailPosPanel({
     priceTier,
     customDiscountPct,
     extraDiscount,
-    persistParkedBills,
+    activeBranchId,
+    currentStaff.branch_id,
+    currentStaff.full_name,
+    mapRowToParkedBill,
+    persistParkedBillsLocal,
   ]);
 
   // F11 keyboard shortcut for Hold Bill (matching legacy POS workflow!)
@@ -277,16 +400,16 @@ export function RetailPosPanel({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "F11") {
         e.preventDefault();
-        handleParkBill();
+        void handleParkBill();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleParkBill]);
 
-  function handleResumeBill(bill: ParkedBill) {
+  async function handleResumeBill(bill: ParkedBill) {
     if (cart.length > 0) {
-      handleParkBill();
+      await handleParkBill();
     }
     setCart(bill.items);
     setSelectedOwnerId(bill.ownerId);
@@ -294,12 +417,29 @@ export function RetailPosPanel({
     setCustomDiscountPct(bill.customDiscountPct);
     setExtraDiscount(bill.extraDiscount);
     setParkLabel(bill.label);
-    persistParkedBills(parkedBills.filter((b) => b.id !== bill.id));
+
+    const supabase = getSupabaseClient();
+    if (supabase && !useLocalParkedRef.current && !bill.id.startsWith("park-")) {
+      await supabase.from("pos_parked_bills").delete().eq("id", bill.id);
+    }
+    setParkedBills((prev) => {
+      const next = prev.filter((b) => b.id !== bill.id);
+      writeLocalParkedBills(next);
+      return next;
+    });
     toast.success(`เรียกคืนบิล "${bill.label}" แล้ว`);
   }
 
-  function handleDeleteParked(id: string) {
-    persistParkedBills(parkedBills.filter((b) => b.id !== id));
+  async function handleDeleteParked(id: string) {
+    const supabase = getSupabaseClient();
+    if (supabase && !useLocalParkedRef.current && !id.startsWith("park-")) {
+      const { error } = await supabase.from("pos_parked_bills").delete().eq("id", id);
+      if (error) {
+        toast.error(`ลบบิลที่พักไว้ไม่สำเร็จ: ${error.message}`);
+        return;
+      }
+    }
+    persistParkedBillsLocal(parkedBills.filter((b) => b.id !== id));
     toast.success("ลบบิลที่พักไว้แล้ว");
   }
 

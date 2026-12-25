@@ -9,7 +9,16 @@ import {
   getLabMetricsForSpecies,
   getMetricRangeForSpecies,
 } from "@/lib/lab-reference";
-import { buildKhorYorSummary } from "@/lib/khoryor-export";
+import {
+  buildKhorYorSummary,
+  filterKhorYorRows,
+} from "@/lib/khoryor-export";
+import {
+  mapOwnerPetRows,
+  mapProductRows,
+  parseCsvText,
+} from "@/lib/data-import";
+import { evaluateDrugSafety } from "@/lib/drug-safety";
 import { buildHomeCareSummary } from "@/lib/home-care";
 import { parseThaiVoiceToSoap } from "@/lib/voice-soap";
 import { numberToThaiBahtText } from "@/lib/thai-baht-text";
@@ -22,7 +31,21 @@ import {
   parseLabCsv,
   parseLabTextOrOcr,
 } from "@/lib/lab-parsers";
-import type { Invoice, Product, StockMovement } from "@/types/database";
+import {
+  buildRdPrepLines,
+  calcVat7,
+  calcWhtAmount,
+  computeMonthlyPp30Summary,
+} from "@/lib/accounting-calc";
+import { buildCsvUtf8, getPresetDateRange } from "@/lib/report-metrics";
+import type {
+  Invoice,
+  Product,
+  PurchaseTaxRecord,
+  StockMovement,
+  TaxCreditNote,
+  WhtCertificate,
+} from "@/types/database";
 
 describe("enterprise-tx: payment breakdown", () => {
   it("handles cash / transfer / credit_card single channels", () => {
@@ -123,6 +146,8 @@ describe("khoryor-export: regulatory stock summary", () => {
         base_unit: "เม็ด",
         stock_qty: 88,
         is_track_stock: true,
+        drug_control_class: "dangerous",
+        fda_reg_no: "1D 102/66",
       },
       {
         id: "p2",
@@ -132,6 +157,17 @@ describe("khoryor-export: regulatory stock summary", () => {
         base_unit: "ครั้ง",
         stock_qty: 0,
         is_track_stock: false,
+      },
+      {
+        id: "p3",
+        sku: "VAC-001",
+        name: "Rabies Vaccine",
+        category: "vaccine",
+        base_unit: "เข็ม",
+        stock_qty: 12,
+        is_track_stock: true,
+        drug_control_class: "special_control",
+        fda_reg_no: "1F 045/65",
       },
     ] as Product[];
 
@@ -143,12 +179,16 @@ describe("khoryor-export: regulatory stock summary", () => {
     ] as StockMovement[];
 
     const summary = buildKhorYorSummary(products, movements);
-    assert.equal(summary.length, 1);
+    assert.equal(summary.length, 2);
     assert.deepEqual(summary[0], {
       productId: "p1",
       sku: "MED-001",
       name: "Amoxicillin 250mg",
       category: "ยาควบคุม/ยารักษา",
+      productCategory: "medicine",
+      drugControlClass: "dangerous",
+      drugControlLabel: "ยาอันตราย (ข.ย.10)",
+      fdaRegNo: "1D 102/66",
       unit: "เม็ด",
       totalIn: 100,
       totalOut: 15,
@@ -156,6 +196,10 @@ describe("khoryor-export: regulatory stock summary", () => {
       totalAdjust: -2,
       currentStock: 88,
     });
+    assert.equal(filterKhorYorRows(summary, "khoryor10").length, 1);
+    assert.equal(filterKhorYorRows(summary, "khoryor11").length, 1);
+    assert.equal(filterKhorYorRows(summary, "khoryor13").length, 1);
+    assert.equal(filterKhorYorRows(summary, "khoryor9").length, 0);
   });
 });
 
@@ -293,5 +337,148 @@ describe("lab-parsers: HL7, ASTM, CSV, JSON, OCR", () => {
     assert.equal(parsed.metrics.WBC, 19.2);
     assert.equal(parsed.metrics.CREA, 1.4);
     assert.equal(parsed.metrics.ALP, 250);
+  });
+});
+
+describe("accounting-calc: PP30, VAT, WHT, and RD Prep", () => {
+  it("computes monthly PP30 netting credit notes and separating non-VAT expenses", () => {
+    const invoices = [
+      { payment_status: "paid", grand_total: 1070, vat_amount: 70 },
+      { payment_status: "void", grand_total: 535, vat_amount: 35 },
+    ] as Invoice[];
+    const creditNotes = [
+      { before_vat: 100, vat_amount: 7, total_amount: 107 },
+    ] as TaxCreditNote[];
+    const purchaseTaxes = [
+      { before_vat: 500, vat_amount: 35, total_amount: 535 },
+      { before_vat: 200, vat_amount: 0, total_amount: 200 },
+    ] as PurchaseTaxRecord[];
+    const whtList = [
+      { wht_amount: 90, form_type: "pnd3" },
+    ] as WhtCertificate[];
+
+    const summary = computeMonthlyPp30Summary({
+      invoices,
+      creditNotes,
+      purchaseTaxes,
+      whtList,
+    });
+    assert.equal(summary.activeInvoices.length, 1);
+    assert.equal(summary.vatPurchaseTaxes.length, 1);
+    assert.equal(summary.nonVatExpenses.length, 1);
+    assert.equal(summary.netOutputBeforeVat, 900);
+    assert.equal(summary.netOutputVat, 63);
+    assert.equal(summary.totalInputVat, 35);
+    assert.equal(summary.totalNonVatExpenses, 200);
+    assert.equal(summary.pp30Net, 28);
+    assert.equal(summary.totalWhtAmount, 90);
+  });
+
+  it("formats RD Prep pipe-delimited rows with Buddhist year dates and calculates VAT/WHT", () => {
+    const lines = buildRdPrepLines(
+      [
+        {
+          form_type: "pnd3",
+          payment_date: "2026-12-25",
+          payee_tax_id: "1-1007-00123-45-6",
+          payee_name: "หมอ เอ|บี",
+          payee_address: "",
+          income_type: "ค่าวิชาชีพอิสระ",
+          wht_rate: 3,
+          gross_amount: 10000,
+          wht_amount: 300,
+        } as WhtCertificate,
+      ],
+      "pnd3"
+    );
+    assert.equal(
+      lines[0],
+      "1|1100700123456|หมอ เอ บี|-|25/12/2569|ค่าวิชาชีพอิสระ|3.00|10000.00|300.00|1"
+    );
+    assert.deepEqual(calcVat7(1000), { vat: 70, total: 1070 });
+    assert.equal(calcWhtAmount(10000, 3), 300);
+  });
+});
+
+describe("report-metrics: CSV escaping and date presets", () => {
+  it("escapes quotes and computes preset date ranges deterministically", () => {
+    const csv = buildCsvUtf8(["Name", "Note"], [['A "B"', "1,000"]]);
+    assert.equal(csv, '"Name","Note"\r\n"A ""B""","1,000"');
+
+    const fixedNow = new Date("2026-06-15T05:00:00.000Z");
+    assert.deepEqual(getPresetDateRange("today", fixedNow), {
+      startDate: "2026-06-15",
+      endDate: "2026-06-15",
+    });
+    assert.deepEqual(getPresetDateRange("7d", fixedNow), {
+      startDate: "2026-06-09",
+      endDate: "2026-06-15",
+    });
+    assert.deepEqual(getPresetDateRange("month", fixedNow), {
+      startDate: "2026-06-01",
+      endDate: "2026-06-15",
+    });
+    assert.deepEqual(getPresetDateRange("year", fixedNow), {
+      startDate: "2026-01-01",
+      endDate: "2026-06-15",
+    });
+  });
+});
+
+describe("data-import: CSV parser and Thai/English column mapping", () => {
+  it("parses quoted CSV fields and maps owners/pets and FDA drug rows", () => {
+    const csv =
+      'ชื่อเจ้าของ,เบอร์โทร,ชื่อสัตว์,ชนิดสัตว์,น้ำหนัก\n"คุณสมชาย, ใจดี",081-222-3333,โมจิ,แมว,4.5\n,089-000-0000,ลัคกี้,หมา,10';
+    const raw = parseCsvText(csv);
+    assert.equal(raw.length, 2);
+    const mapped = mapOwnerPetRows(raw);
+    assert.equal(mapped[0].ownerName, "คุณสมชาย, ใจดี");
+    assert.equal(mapped[0].species, "cat");
+    assert.equal(mapped[0].weightKg, 4.5);
+    assert.equal(mapped[0].error, undefined);
+    assert.equal(mapped[1].error, "ไม่พบชื่อเจ้าของ");
+
+    const prodRows = mapProductRows([
+      {
+        รหัสยา: "MED-99",
+        ชื่อยา: "Amoxy 250",
+        หมวดหมู่: "medicine",
+        ราคาขาย: "25",
+        คงเหลือ: "50",
+        ระดับยา: "ยาอันตราย",
+        เลขทะเบียนยา: "1D 99/66",
+      },
+    ]);
+    assert.equal(prodRows[0].sku, "MED-99");
+    assert.equal(prodRows[0].drugControlClass, "dangerous");
+    assert.equal(prodRows[0].fdaRegNo, "1D 99/66");
+  });
+});
+
+describe("drug-safety: veterinary contraindications and interactions", () => {
+  it("flags cat paracetamol, double NSAID, NSAID+steroid, and MDR1 breed risk", () => {
+    const catAlerts = evaluateDrugSafety({
+      itemNames: ["Paracetamol 500mg", "Meloxicam", "Prednisolone"],
+      species: "cat",
+    });
+    assert.ok(catAlerts.some((a) => a.id.startsWith("cat-paracetamol")));
+    assert.ok(catAlerts.some((a) => a.id === "ddi-nsaid-steroid"));
+
+    const mdr1Alerts = evaluateDrugSafety({
+      itemNames: ["Ivermectin 1%", "Carprofen", "Meloxicam"],
+      species: "dog",
+      breed: "Border Collie",
+    });
+    assert.ok(mdr1Alerts.some((a) => a.id.startsWith("mdr1-")));
+    assert.ok(mdr1Alerts.some((a) => a.id === "ddi-double-nsaid"));
+
+    const rabbitAlerts = evaluateDrugSafety({
+      itemNames: ["Amoxicillin 250mg"],
+      species: "exotic",
+      breed: "กระต่าย Holland Lop",
+      allergies: "Amox",
+    });
+    assert.ok(rabbitAlerts.some((a) => a.id.startsWith("exotic-abx-")));
+    assert.ok(rabbitAlerts.some((a) => a.id.startsWith("allergy-")));
   });
 });
