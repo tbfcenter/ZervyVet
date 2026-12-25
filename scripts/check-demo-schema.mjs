@@ -13,6 +13,7 @@ const sqlFiles = [
   "migration_phase4_final_upgrades.sql",
   "migration_phase5_sync_and_hardening.sql",
   "migration_phase6_clinical_safety_and_import.sql",
+  "migration_phase7_storage_and_indexes.sql",
 ];
 
 const combinedSql = sqlFiles

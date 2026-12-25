@@ -22,6 +22,7 @@ import {
 import { createClient } from "@supabase/supabase-js";
 import { toast } from "sonner";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { uploadClinicAsset } from "@/lib/image-upload";
 import { usernameToAuthEmail } from "@/lib/auth-username";
 import {
   COMPACT_HIDDEN_MODULES,
@@ -392,26 +393,27 @@ export function SettingsView() {
     const supabase = getSupabaseClient();
     if (!file || !supabase) return;
 
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error("ขนาดไฟล์โลโก้ต้องไม่เกิน 2 MB");
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("ขนาดไฟล์โลโก้ต้องไม่เกิน 5 MB");
       return;
     }
 
     setUploadingLogo(true);
     try {
-      const ext = file.name.split(".").pop() || "png";
-      const filePath = `clinic/logo-${Date.now()}.${ext}`;
-      const { error: uploadErr } = await supabase.storage
-        .from("clinic-media")
-        .upload(filePath, file, { upsert: true });
-
-      if (uploadErr) throw new Error(uploadErr.message);
-
-      const { data: pub } = supabase.storage
-        .from("clinic-media")
-        .getPublicUrl(filePath);
-      setLogoUrl(pub.publicUrl);
-      toast.success("อัปโหลดโลโก้แล้ว กด 'บันทึกการตั้งค่า' เพื่อยืนยัน");
+      const { url, storedInBucket } = await uploadClinicAsset({
+        supabase,
+        file,
+        folder: "logos",
+        maxDim: 512,
+        quality: 0.85,
+        preserveTransparency: file.type === "image/png",
+      });
+      setLogoUrl(url);
+      toast.success(
+        storedInBucket
+          ? "อัปโหลดโลโก้ขึ้น Storage แล้ว กด 'บันทึกการตั้งค่า' เพื่อยืนยัน"
+          : "บีบอัดโลโก้แล้ว กด 'บันทึกการตั้งค่า' เพื่อยืนยัน"
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "อัปโหลดโลโก้ไม่สำเร็จ");
     } finally {

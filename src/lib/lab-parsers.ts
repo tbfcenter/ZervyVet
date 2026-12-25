@@ -106,7 +106,7 @@ export function resolveMetricKey(rawCode: string): string | null {
   const noPrefix = cleaned.replace(/^(SERUM|PLASMA|BLOOD|WHOLE BLOOD|TEST|LAB)\s+/i, "").trim();
   if (METRIC_ALIASES[noPrefix]) return METRIC_ALIASES[noPrefix];
 
-  const firstToken = cleaned.split(/[\s\-]/)[0];
+  const firstToken = cleaned.split(/[\s-]/)[0];
   if (firstToken && METRIC_ALIASES[firstToken]) return METRIC_ALIASES[firstToken];
 
   return null;
@@ -160,7 +160,7 @@ function extractHnFromText(text: string): string | null {
 }
 
 function extractVisitNoFromText(text: string): string | null {
-  const m = text.match(/\b(VN[-_][A-Z0-9\-]+)\b/i);
+  const m = text.match(/\b(VN[-_][A-Z0-9-]+)\b/i);
   return m ? m[1].toUpperCase() : null;
 }
 

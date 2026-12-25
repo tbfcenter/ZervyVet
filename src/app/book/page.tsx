@@ -22,7 +22,11 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import {
+  getSupabaseClient,
+  isRealSupabaseConfigured,
+  isSupabaseConfigured,
+} from "@/lib/supabase";
 import { formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type {
   AppointmentQueueType,
@@ -157,6 +161,7 @@ export default function PublicBookingPage() {
   const [phone, setPhone] = useState("");
   const [lineId, setLineId] = useState("");
   const [symptoms, setSymptoms] = useState("");
+  const [websiteHp, setWebsiteHp] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
 
@@ -416,30 +421,60 @@ export default function PublicBookingPage() {
 
     setSubmitting(true);
     try {
-      const { data, error } = await supabase
-        .from("online_bookings")
-        .insert({
-          branch_id: branchId || null,
-          owner_name: ownerName.trim(),
-          phone: phone.trim(),
-          line_id: lineId.trim() || null,
-          pet_name: petName.trim(),
-          species,
-          preferred_date: preferredDate,
-          preferred_time: preferredTime || null,
-          service_type: serviceType,
-          symptoms: symptoms.trim() || null,
-          status: "pending",
-        })
-        .select("id")
-        .single();
+      let refCode = "";
+      if (isRealSupabaseConfigured()) {
+        const res = await fetch("/api/public/book", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            branch_id: branchId || null,
+            owner_name: ownerName.trim(),
+            phone: phone.trim(),
+            line_id: lineId.trim() || null,
+            pet_name: petName.trim(),
+            species,
+            preferred_date: preferredDate,
+            preferred_time: preferredTime || null,
+            service_type: serviceType,
+            symptoms: symptoms.trim() || null,
+            website: websiteHp,
+          }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          refCode?: string;
+          error?: string;
+        } | null;
+        if (!res.ok || !json?.ok) {
+          throw new Error(json?.error || "ส่งคำขอจองคิวไม่สำเร็จ");
+        }
+        refCode = json.refCode || `BK-${Date.now().toString(16).slice(-6).toUpperCase()}`;
+      } else {
+        const { data, error } = await supabase
+          .from("online_bookings")
+          .insert({
+            branch_id: branchId || null,
+            owner_name: ownerName.trim(),
+            phone: phone.trim(),
+            line_id: lineId.trim() || null,
+            pet_name: petName.trim(),
+            species,
+            preferred_date: preferredDate,
+            preferred_time: preferredTime || null,
+            service_type: serviceType,
+            symptoms: symptoms.trim() || null,
+            status: "pending",
+          })
+          .select("id")
+          .single();
 
-      if (error) throw new Error(error.message);
+        if (error) throw new Error(error.message);
 
-      const refCode = `BK-${String(data?.id ?? Date.now())
-        .replace(/-/g, "")
-        .slice(0, 6)
-        .toUpperCase()}`;
+        refCode = `BK-${String(data?.id ?? Date.now())
+          .replace(/-/g, "")
+          .slice(0, 6)
+          .toUpperCase()}`;
+      }
 
       if (typeof window !== "undefined") {
         try {
@@ -893,6 +928,17 @@ export default function PublicBookingPage() {
         ) : (
           /* Booking Form + Real-time Slots */
           <form onSubmit={handleSubmit} className="grid gap-5 lg:grid-cols-3">
+            {/* Hidden anti-bot honeypot field */}
+            <input
+              type="text"
+              name="website"
+              value={websiteHp}
+              onChange={(e) => setWebsiteHp(e.target.value)}
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              className="hidden"
+            />
             <div className="space-y-5 lg:col-span-2">
               {!configured && (
                 <div className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E]">

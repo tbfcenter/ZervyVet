@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CalendarPlus, Camera, PenTool, Printer, RotateCcw, ShieldCheck, X } from "lucide-react";
 import { toast } from "sonner";
 import { getSupabaseClient } from "@/lib/supabase";
+import { uploadClinicAsset } from "@/lib/image-upload";
 import { useClinic } from "@/contexts/clinic-context";
 import { formatThaiDate } from "@/lib/utils";
 import type { VaccineProtocolType, VaccineRecord } from "@/types/database";
@@ -39,33 +40,6 @@ function addDaysIso(days: number): string {
 
 const VET_LICENSE_KEY = "zervy_vet_license_by_vet_v1";
 const VET_SIGNATURE_KEY = "zervy_vet_signature_by_vet_v1";
-
-async function compressStickerImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("อ่านไฟล์รูปภาพไม่สำเร็จ"));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("ไฟล์รูปภาพไม่ถูกต้อง"));
-      img.onload = () => {
-        const maxSide = 760;
-        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          resolve(String(reader.result));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/jpeg", 0.72));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 export function VaccineProtocolPanel({
   visitId,
@@ -224,9 +198,20 @@ export function VaccineProtocolPanel({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const dataUrl = await compressStickerImage(file);
-      setStickerPhoto(dataUrl);
-      toast.success("แนบรูปสติ๊กเกอร์/ลายเซ็นเรียบร้อย");
+      const { url, storedInBucket } = await uploadClinicAsset({
+        supabase: getSupabaseClient(),
+        file,
+        folder: "vaccines",
+        maxDim: 960,
+        quality: 0.78,
+        preserveTransparency: false,
+      });
+      setStickerPhoto(url);
+      toast.success(
+        storedInBucket
+          ? "อัปโหลดรูปสติ๊กเกอร์ขึ้น Storage เรียบร้อย"
+          : "แนบรูปสติ๊กเกอร์/ลายเซ็นเรียบร้อย"
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "อัปโหลดรูปไม่สำเร็จ");
     }

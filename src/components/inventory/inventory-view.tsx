@@ -46,7 +46,18 @@ export function InventoryView() {
   const [expiringBatches, setExpiringBatches] = useState<ExpiringBatch[]>([]);
   const [loading, setLoading] = useState<boolean>(configured);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [visibleLimit, setVisibleLimit] = useState(50);
+  const [totalProductsCount, setTotalProductsCount] = useState(0);
   const [tab, setTab] = useState<"all" | "low" | "expiring" | "po" | "count" | "transfer">("all");
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedQuery(query.trim());
+      setVisibleLimit(50);
+    }, 250);
+    return () => window.clearTimeout(t);
+  }, [query]);
 
   // Add Product modal
   const [addOpen, setAddOpen] = useState(false);
@@ -267,8 +278,23 @@ export function InventoryView() {
     in60Days.setDate(in60Days.getDate() + 60);
     const limitDate = in60Days.toISOString().slice(0, 10);
 
+    const qSafe = debouncedQuery.replace(/[%_,()]/g, " ").trim();
+    let prodQ = supabase
+      .from("products")
+      .select("*", { count: "exact" })
+      .order("name", { ascending: true });
+
+    if (qSafe && typeof prodQ.or === "function") {
+      prodQ = prodQ.or(
+        `name.ilike.%${qSafe}%,sku.ilike.%${qSafe}%,barcode.ilike.%${qSafe}%`
+      );
+    }
+    if (tab !== "low" && typeof prodQ.range === "function") {
+      prodQ = prodQ.range(0, Math.max(49, visibleLimit - 1));
+    }
+
     const [prodRes, batchRes] = await Promise.all([
-      supabase.from("products").select("*").order("name", { ascending: true }),
+      prodQ,
       supabase
         .from("product_batches")
         .select("*, products:product_id (name, sku, base_unit)")
@@ -277,10 +303,14 @@ export function InventoryView() {
         .order("expiry_date", { ascending: true }),
     ]);
 
-    if (!prodRes.error) setProducts((prodRes.data ?? []) as Product[]);
+    if (!prodRes.error) {
+      const list = (prodRes.data ?? []) as Product[];
+      setProducts(list);
+      setTotalProductsCount(prodRes.count ?? list.length);
+    }
     if (!batchRes.error) setExpiringBatches((batchRes.data ?? []) as ExpiringBatch[]);
     setLoading(false);
-  }, []);
+  }, [debouncedQuery, visibleLimit, tab]);
 
   useEffect(() => {
     void loadInventory();
@@ -674,6 +704,21 @@ export function InventoryView() {
                     })}
                   </tbody>
                 </table>
+                {tab === "all" && products.length < totalProductsCount && (
+                  <div className="mt-4 flex items-center justify-between border-t border-[#E5E5E5] pt-3 text-xs text-[#535862]">
+                    <span>
+                      แสดง {products.length} จากทั้งหมด {totalProductsCount} รายการ
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setVisibleLimit((v) => v + 50)}
+                    >
+                      โหลดเพิ่มเติม (+50)
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </CardBody>

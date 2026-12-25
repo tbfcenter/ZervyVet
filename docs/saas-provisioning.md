@@ -25,6 +25,7 @@
    5. `supabase/migration_phase4_final_upgrades.sql`
    6. `supabase/migration_phase5_sync_and_hardening.sql`
    7. `supabase/migration_phase6_clinical_safety_and_import.sql`
+   8. `supabase/migration_phase7_storage_and_indexes.sql`
 3. **รัน SQL ใน Supabase SQL Editor** ของโปรเจกต์ใหม่ (ไม่ควรรัน `demo_full_seed.sql` กับฐานข้อมูลลูกค้าจริง ให้ใช้เฉพาะเครื่องทดสอบเท่านั้น)
 4. **ตั้งค่า Cloudflare Worker / Environment Variables** ตามตารางด้านล่าง
 5. **Deploy โปรเจกต์** (`npm run build:vinext` และ `npm run deploy:vinext`)
@@ -58,6 +59,8 @@
 | `GEMINI_API_KEY` | ตัวเลือก | ใช้สำหรับ `POST /api/ai/soap` (แนะนำเพราะค่าใช้จ่ายต่ำและเข้าใจภาษาไทยดี) |
 | `ALLOW_DEMO_DB_RESET` | เฉพาะโปรเจกต์ Demo | ตั้ง `true` เฉพาะ Supabase Demo Project เพื่อเปิดใช้ `POST /api/cron/reset-demo` (**ห้ามเปิดบนฐานข้อมูลคลินิกจริง**) |
 | `DEMO_RESET_SECRET` | เฉพาะโปรเจกต์ Demo | กุญแจยืนยันสำหรับ Cron รีเซ็ตฐานข้อมูล Demo ทุกวัน (เช่น 03:00 น.) |
+| `TURNSTILE_SECRET_KEY` | ตัวเลือก | เปิดยืนยัน Cloudflare Turnstile บน `POST /api/public/book` กันบอทจองคิว |
+| `ERROR_WEBHOOK_URL` | ตัวเลือก | Webhook แจ้งเตือนเมื่อเกิดข้อผิดพลาดบนหน้าจอคลินิกผ่าน `POST /api/monitoring/error` |
 
 ### การใช้งาน `/queue-tv` กับเสียง TTS ฝั่งเซิร์ฟเวอร์
 - `POST /api/tts` มีระบบป้องกัน 3 ชั้น:
