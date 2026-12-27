@@ -17,6 +17,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { fetchPublicClinicBrand } from "@/lib/public-brand";
 import { GENDER_SYMBOL } from "@/lib/labels";
 import { formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type {
@@ -138,46 +139,18 @@ function PetParentPortalInner() {
       setLoading(true);
       setAccessError(null);
 
-      const { data: setRow } = await supabase
-        .from("clinic_settings")
-        .select("clinic_name, phone, address, logo_url")
-        .order("updated_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+      const brand = await fetchPublicClinicBrand(supabase);
+      setClinic(brand);
 
-      if (setRow) {
-        const s = setRow as Pick<
-          ClinicSettings,
-          "clinic_name" | "phone" | "address" | "logo_url"
-        >;
-        setClinic({
-          clinic_name: s.clinic_name || "Zervy Vet",
-          phone: s.phone ?? null,
-          address: s.address ?? null,
-          logo_url: s.logo_url ?? null,
-        });
-      }
-
-      // 1) Prefer upgraded Phase 2 RPC get_pet_passport(p_hn_code, p_token)
-      //    which returns stickers & vet signatures directly without exposing visit_attachments to anon!
-      let rpcRes =
+      // Use Phase 2+ token-verified RPC get_pet_passport(p_hn_code, p_token) ONLY
+      // (legacy 1-arg RPC removed in Phase 8 so passport_token cannot be bypassed)
+      const rpcRes =
         typeof supabase.rpc === "function"
           ? await supabase.rpc("get_pet_passport", {
               p_hn_code: hnCode,
               p_token: shareToken || null,
             })
           : { data: null, error: new Error("no rpc") };
-
-      // Graceful fallback if remote DB only has Phase 0 1-arg RPC
-      if (
-        rpcRes.error &&
-        String(rpcRes.error.message ?? "")
-          .toLowerCase()
-          .includes("could not find the function") &&
-        typeof supabase.rpc === "function"
-      ) {
-        rpcRes = await supabase.rpc("get_pet_passport", { p_hn_code: hnCode });
-      }
 
       if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
         const payload = rpcRes.data as {

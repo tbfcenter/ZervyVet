@@ -72,18 +72,41 @@ export function DataImportPanel() {
     setFileName(file.name);
     try {
       let rawRows: Array<Record<string, unknown>> = [];
-      if (/\.(xlsx|xls)$/i.test(file.name)) {
-        // Dynamically load SheetJS only when user selects an Excel file
-        const XLSX = await import("xlsx");
+      if (/\.xlsx$/i.test(file.name)) {
+        // Dynamically load ExcelJS (safer than legacy SheetJS) only when user selects an .xlsx file
+        const { default: ExcelJS } = await import("exceljs");
+        const wb = new ExcelJS.Workbook();
         const buffer = await file.arrayBuffer();
-        const wb = XLSX.read(buffer, { type: "array" });
-        const firstSheet = wb.SheetNames[0];
-        if (firstSheet) {
-          rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(
-            wb.Sheets[firstSheet],
-            { defval: "" }
-          );
+        await wb.xlsx.load(buffer);
+        const ws = wb.worksheets[0];
+        if (ws) {
+          const headers: string[] = [];
+          ws.getRow(1).eachCell({ includeEmpty: true }, (cell, colNumber) => {
+            headers[colNumber] = String(cell.text ?? cell.value ?? "").trim();
+          });
+          ws.eachRow((row, rowNumber) => {
+            if (rowNumber === 1) return;
+            const obj: Record<string, unknown> = {};
+            let hasVal = false;
+            row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+              const key = headers[colNumber];
+              if (!key) return;
+              const rawVal = cell.value;
+              const strVal =
+                rawVal && typeof rawVal === "object" && "text" in rawVal
+                  ? String((rawVal as { text?: unknown }).text ?? "").trim()
+                  : String(cell.text ?? rawVal ?? "").trim();
+              if (strVal) hasVal = true;
+              obj[key] = strVal;
+            });
+            if (hasVal) rawRows.push(obj);
+          });
         }
+      } else if (/\.xls$/i.test(file.name)) {
+        toast.error(
+          "ไฟล์ .xls รุ่นเก่าไม่ได้รับการรองรับเพื่อความปลอดภัย กรุณาบันทึกเป็น .xlsx หรือ .csv แล้วนำเข้าใหม่"
+        );
+        return;
       } else {
         const text = await file.text();
         rawRows = parseCsvText(text);
@@ -345,7 +368,7 @@ export function DataImportPanel() {
                 นำเข้าข้อมูลเดิมจากโปรแกรมเก่า (CSV / Excel)
               </h2>
               <p className="text-xs text-[#535862]">
-                รองรับไฟล์ `.csv`, `.xlsx`, `.xls` จับคู่หัวตารางไทย/อังกฤษอัตโนมัติ และตรวจสอบตัวอย่างก่อนนำเข้าจริง
+                รองรับไฟล์ `.csv` และ `.xlsx` จับคู่หัวตารางไทย/อังกฤษอัตโนมัติ และตรวจสอบตัวอย่างก่อนนำเข้าจริง
               </p>
             </div>
           </div>
@@ -393,7 +416,7 @@ export function DataImportPanel() {
               ? "กำลังอ่านไฟล์..."
               : fileName
                 ? `ไฟล์ที่เลือก: ${fileName}`
-                : "คลิกเลือกไฟล์ .csv / .xlsx / .xls เพื่อดูตัวอย่าง"}
+                : "คลิกเลือกไฟล์ .csv หรือ .xlsx เพื่อดูตัวอย่าง"}
           </p>
           <p className="text-[11px] text-[#535862]">
             {kind === "owners_pets"
@@ -402,7 +425,7 @@ export function DataImportPanel() {
           </p>
           <input
             type="file"
-            accept=".csv,.xlsx,.xls"
+            accept=".csv,.xlsx"
             className="hidden"
             onChange={(e) => void handleFileSelect(e)}
             disabled={parsing || importing}

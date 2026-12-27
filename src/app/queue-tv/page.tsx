@@ -256,6 +256,7 @@ function QueueTvContent() {
   const [activeVoiceHint, setActiveVoiceHint] = useState<string>("");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [latestBanner, setLatestBanner] = useState<string | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [syncOk, setSyncOk] = useState(true);
 
   const prevStatusRef = useRef<Map<string, string> | null>(null);
@@ -425,7 +426,7 @@ function QueueTvContent() {
 
       // Detect queue status changes AND recalls (updated_at bumped)
       const nextStatusMap = new Map<string, string>();
-      const announcements: CallAnnouncement[] = [];
+      const announcements: Array<CallAnnouncement & { targetId: string }> = [];
 
       for (const row of nextOpd) {
         const stamp = `${row.status}|${row.updated_at ?? ""}`;
@@ -437,12 +438,14 @@ function QueueTvContent() {
           const ownerEn = ownerToEnLabel(row.owner_label);
           if (row.status === "in_progress" || isRecall) {
             announcements.push({
+              targetId: row.id,
               th: `ขอเชิญน้อง ${row.pet_name}${row.owner_label ? `, ของ${row.owner_label}` : ""}, เข้าห้องตรวจได้เลยค่ะ`,
               en: `Now calling ${row.pet_name}${ownerEn ? `, with ${ownerEn}` : ""}, please proceed to the examination room.`,
               banner: `เชิญน้อง${row.pet_name} ${row.owner_label ?? ""} เข้าห้องตรวจ · Please proceed to Exam Room`,
             });
           } else if (row.status === "ready_for_payment") {
             announcements.push({
+              targetId: row.id,
               th: `ขอเชิญเจ้าของน้อง ${row.pet_name}, ติดต่อรับยาและชำระเงินที่เคาน์เตอร์ได้เลยค่ะ`,
               en: `${row.pet_name} is ready for medication pickup and checkout at the counter.`,
               banner: `เชิญเจ้าของน้อง${row.pet_name} รับยา/ชำระเงิน · Ready for Checkout`,
@@ -456,6 +459,7 @@ function QueueTvContent() {
         const prev = prevStatusRef.current?.get(`g:${row.id}`);
         if (prev && prev !== stamp && row.status === "ready") {
           announcements.push({
+            targetId: row.id,
             th: `น้อง ${row.pet_name} อาบน้ำตัดขนเสร็จเรียบร้อยแล้วค่ะ, เชิญรับน้องกลับบ้านได้เลยค่ะ`,
             en: `${row.pet_name}'s grooming is complete, and ready for pickup.`,
             banner: `น้อง${row.pet_name} อาบน้ำตัดขนเสร็จแล้ว · Ready for Pickup`,
@@ -466,11 +470,13 @@ function QueueTvContent() {
       prevStatusRef.current = nextStatusMap;
       if (announcements.length > 0) {
         setLatestBanner(announcements[0].banner);
+        setHighlightedId(announcements[0].targetId);
         if (voiceEnabledRef.current) {
           speakBilingualCall(announcements[0], voiceModeRef.current, tvTtsKey);
         }
         window.setTimeout(() => {
           setLatestBanner((cur) => (cur === announcements[0].banner ? null : cur));
+          setHighlightedId((cur) => (cur === announcements[0].targetId ? null : cur));
         }, 10000);
       }
 
@@ -673,7 +679,9 @@ function QueueTvContent() {
                 {inExam.map((item) => (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between gap-4 rounded-2xl border border-teal-400/40 bg-gradient-to-r from-[#0D9488]/30 to-[#0F766E]/20 p-5"
+                    className={`flex items-center justify-between gap-4 rounded-2xl border border-teal-400/40 bg-gradient-to-r from-[#0D9488]/30 to-[#0F766E]/20 p-5 transition-shadow ${
+                      highlightedId === item.id ? "sf-call-flash border-teal-300" : ""
+                    }`}
                   >
                     <div className="min-w-0">
                       <p className="font-mono text-sm font-semibold text-teal-300">

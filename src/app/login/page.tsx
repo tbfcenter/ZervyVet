@@ -12,6 +12,7 @@ import {
 } from "@/lib/supabase";
 import { setDemoModeEnabled } from "@/lib/demo-supabase";
 import { usernameToAuthEmail } from "@/lib/auth-username";
+import { fetchPublicClinicBrand } from "@/lib/public-brand";
 import { ZervySplashLoader } from "@/components/ui/zervy-splash-loader";
 
 interface ClinicBrand {
@@ -44,7 +45,7 @@ export default function LoginPage() {
   const [minSplashDone, setMinSplashDone] = useState(false);
 
   useEffect(() => {
-    const t = window.setTimeout(() => setMinSplashDone(true), 950);
+    const t = window.setTimeout(() => setMinSplashDone(true), 220);
     return () => window.clearTimeout(t);
   }, []);
 
@@ -66,20 +67,12 @@ export default function LoginPage() {
     }
 
     void (async () => {
-      const { data: setRow } = await supabase
-        .from("clinic_settings")
-        .select("clinic_name, logo_url, phone")
-        .order("updated_at", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (setRow) {
-        setBrand({
-          clinic_name: setRow.clinic_name || "Zervy Vet",
-          logo_url: (setRow as { logo_url?: string | null }).logo_url ?? null,
-          phone: setRow.phone ?? null,
-        });
-      }
+      const publicBrand = await fetchPublicClinicBrand(supabase);
+      setBrand({
+        clinic_name: publicBrand.clinic_name,
+        logo_url: publicBrand.logo_url,
+        phone: publicBrand.phone,
+      });
 
       if (realDb) {
         const { data } = await supabase.auth.getSession();

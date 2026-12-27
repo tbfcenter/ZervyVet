@@ -29,8 +29,7 @@
     "sonner": "^2.0.3",
     "tailwind-merge": "^3.3.0",
     "tesseract.js": "^7.0.0",
-    "vinext": "^1.4.8",
-    "xlsx": "^0.18.5"
+    "vinext": "^1.4.8"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",

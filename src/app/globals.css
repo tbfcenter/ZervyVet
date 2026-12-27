@@ -304,6 +304,21 @@ table tbody tr:hover {
   animation: sfShimmer 1.3s ease-in-out infinite;
 }
 
+@keyframes sfCallFlash {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(45, 212, 191, 0);
+  }
+  25%,
+  65% {
+    box-shadow: 0 0 0 4px rgba(45, 212, 191, 0.55), 0 0 24px rgba(20, 184, 166, 0.45);
+  }
+}
+
+.sf-call-flash {
+  animation: sfCallFlash 1.8s ease-in-out 2;
+}
+
 /* Smooth backdrop & panel entrance for all modal dialogs across modules */
 [role="dialog"][aria-modal="true"] {
   backdrop-filter: blur(2px);
@@ -318,6 +333,7 @@ table tbody tr:hover {
   .sf-enter,
   .sf-enter-delay,
   .sf-tab-enter,
+  .sf-call-flash,
   .sf-shake,
   .sf-skeleton,
   .sf-splash-ring,

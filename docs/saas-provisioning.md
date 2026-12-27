@@ -26,6 +26,7 @@
    6. `supabase/migration_phase5_sync_and_hardening.sql`
    7. `supabase/migration_phase6_clinical_safety_and_import.sql`
    8. `supabase/migration_phase7_storage_and_indexes.sql`
+   9. `supabase/migration_phase8_security_lockdown.sql`
 3. **รัน SQL ใน Supabase SQL Editor** ของโปรเจกต์ใหม่ (ไม่ควรรัน `demo_full_seed.sql` กับฐานข้อมูลลูกค้าจริง ให้ใช้เฉพาะเครื่องทดสอบเท่านั้น)
 4. **ตั้งค่า Cloudflare Worker / Environment Variables** ตามตารางด้านล่าง
 5. **Deploy โปรเจกต์** (`npm run build:vinext` และ `npm run deploy:vinext`)

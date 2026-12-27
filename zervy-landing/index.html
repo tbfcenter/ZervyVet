@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zervy Vet | ระบบคลินิกสัตว์ ครบตั้งแต่ห้องตรวจถึง ภ.พ.30 และ 50 ทวิ</title>
+<meta name="description" content="ระบบบริหารคลินิกและโรงพยาบาลสัตว์ Zervy Vet ลองกดเคสจำลองห้องตรวจ OPD เตือนยาห้ามใช้ ตัดสต๊อก ข.ย. ถึง ภ.พ.30 และ 50 ทวิ เปิดทดลองฟรี 14 วัน ช่วยนำเข้า Excel ฟรี">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="th_TH">
+<meta property="og:site_name" content="Zervy Vet">
+<meta property="og:title" content="Zervy Vet | เคสเดียว วิ่งครบตั้งแต่ห้องตรวจถึง ภ.พ.30 และ 50 ทวิ">
+<meta property="og:description" content="ลองกด Flow จริงบนหน้าเว็บ: เสียงเป็น SOAP, เตือนยาห้ามใช้, ตัดสต๊อก ข.ย. และสรุป ภ.พ.30 / 50 ทวิ เปิดทดลองฟรี 14 วัน ช่วยนำเข้า Excel ฟรี">
+<meta property="og:image" content="assets/img/og-cover.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/jpeg" href="assets/img/zervy-logo.jpg">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+<a href="#main-content" class="skip-link">ข้ามไปยังเนื้อหาหลัก</a>
+
+<header class="site-header">
+  <div class="container header-inner">
+    <a href="./" class="brand-link" aria-label="หน้าแรก Zervy Vet">
+      <img src="assets/img/zervy-logo.jpg" alt="โลโก้ Zervy" class="brand-mark" width="30" height="30">
+      <span class="brand-word">ZERVY VET</span>
+    </a>
+
+    <nav class="nav-links" aria-label="เมนูหลัก">
+      <a href="#try">ทดลองเคส</a>
+      <a href="#day">1 วันในคลินิก</a>
+      <a href="#faq">คำถามที่พบบ่อย</a>
+    </nav>
+
+    <div class="header-cta">
+      <a href="https://www.facebook.com/zervy.th/" target="_blank" rel="noopener noreferrer" class="btn-solid btn-solid-dark">ทดลองฟรี 14 วัน</a>
+      <button type="button" class="menu-btn" data-menu-toggle aria-expanded="false" aria-controls="mobile-nav">เมนู</button>
+    </div>
+  </div>
+  <nav id="mobile-nav" class="mobile-drawer" data-mobile-drawer aria-label="เมนูมือถือ">
+    <a href="#try">ทดลองเคส</a>
+    <a href="#day">1 วันในคลินิก</a>
+    <a href="#modes">โหมดคลินิก</a>
+    <a href="#faq">คำถามที่พบบ่อย</a>
+    <a href="https://www.facebook.com/zervy.th/" target="_blank" rel="noopener noreferrer" class="btn-solid btn-solid-dark">ทดลองฟรี 14 วัน</a>
+  </nav>
+</header>
+
+<main id="main-content">
+  <!-- 1. AIRY EDITORIAL HERO + FOCUSED SINGLE-STEP CASE -->
+  <section id="try" class="hero-section">
+    <div class="container">
+      <div class="hero-head enter-1">
+        <h1 class="hero-h1">เคสเดียว วิ่งครบตั้งแต่<br>ห้องตรวจถึง <span class="nowrap">ภ.พ.30</span> และ <span class="nowrap">50 ทวิ</span></h1>
+        <p class="hero-lead">เปิดทดลองฟรี 14 วัน · ช่วยนำเข้า Excel ฟรี · <span class="nowrap">เปิดตัวเต็มรูปแบบปี 2027</span></p>
+      </div>
+
+      <div class="case-card enter-2" aria-label="ตัวจำลองขั้นตอนห้องตรวจ Zervy Vet">
+        <div class="case-top">
+          <div class="case-patient">
+            <strong>โมจิ · กระต่ายฮอลแลนด์ลอป (1.6 กก.)</strong>
+            <span class="case-meta">เคสจำลอง HN-0004 · คลัง Enrofloxacin <span id="status-stock" class="tnum">120.0 cc</span></span>
+          </div>
+          <button type="button" id="sim-reset" class="text-action">เริ่มใหม่</button>
+        </div>
+
+        <div class="stepper" role="tablist" aria-label="ขั้นตอนจำลองในห้องตรวจ">
+          <button type="button" class="step-tab is-active" role="tab" aria-selected="true" data-step="1" id="tab-step-1">
+            <span class="step-num tnum">01</span>
+            <span>เสียงเป็น SOAP</span>
+          </button>
+          <button type="button" class="step-tab" role="tab" aria-selected="false" data-step="2" id="tab-step-2">
+            <span class="step-num tnum">02</span>
+            <span>กฎเตือนยาจริง</span>
+          </button>
+          <button type="button" class="step-tab" role="tab" aria-selected="false" data-step="3" id="tab-step-3">
+            <span class="step-num tnum">03</span>
+            <span>ตัดสต๊อกและออกบิล</span>
+          </button>
+        </div>
+
+        <div class="case-stage">
+          <!-- Stage 1 -->
+          <div class="stage-panel is-active" id="panel-step-1" role="tabpanel" aria-labelledby="tab-step-1">
+            <div class="stage-bar">
+              <div>
+                <h2 class="stage-title">พูดสรุปอาการ ระบบแยกเข้า SOAP ให้อัตโนมัติ</h2>
+                <p class="stage-hint" id="voice-transcript">กดปุ่มจำลองบันทึกเสียงเพื่อดูตัวอย่างเสียงคุณหมอในห้องตรวจ</p>
+              </div>
+              <button type="button" id="btn-voice" class="btn-outline">จำลองบันทึกเสียง</button>
+            </div>
+
+            <dl class="soap-list" id="soap-list">
+              <div class="soap-row">
+                <dt>S</dt>
+                <dd id="soap-s">รอรับเสียงพูด...</dd>
+              </div>
+              <div class="soap-row">
+                <dt>O</dt>
+                <dd id="soap-o">รอรับค่าตรวจร่างกาย...</dd>
+              </div>
+              <div class="soap-row">
+                <dt>A</dt>
+                <dd id="soap-a">รอประเมินอาการ...</dd>
+              </div>
+              <div class="soap-row">
+                <dt>P</dt>
+                <dd id="soap-p">รอแผนการรักษา...</dd>
+              </div>
+            </dl>
+
+            <div class="stage-footer">
+              <span class="stage-status" id="status-soap">สถานะ: รอบันทึกเสียง</span>
+              <button type="button" class="link-next" data-goto="2">ไปขั้นที่ 2: ลองสั่งยา</button>
+            </div>
+          </div>
+
+          <!-- Stage 2 -->
+          <div class="stage-panel" id="panel-step-2" role="tabpanel" aria-labelledby="tab-step-2" hidden>
+            <div class="stage-bar">
+              <div>
+                <h2 class="stage-title">ลองสั่งยาให้เคสกระต่าย หรือเช็กกฎเตือนยากลุ่มอื่น</h2>
+                <p class="stage-hint">ระบบเทียบชนิดสัตว์ สายพันธุ์เสี่ยง และยาตีกันให้ก่อนส่งออกบิล</p>
+              </div>
+            </div>
+
+            <div class="drug-choices" role="group" aria-label="เลือกยาทดสอบสำหรับกระต่ายโมจิ">
+              <button type="button" class="choice-btn" id="btn-drug-amox" data-drug="amox">สั่ง Amoxicillin (แบบกิน)</button>
+              <button type="button" class="choice-btn" id="btn-drug-enro" data-drug="enro">เปลี่ยนเป็น Enrofloxacin (1.6 กก.)</button>
+            </div>
+
+            <div class="safety-box" id="safety-box" data-state="idle" aria-live="polite">
+              <strong id="safety-title">รอเลือกยา</strong>
+              <p id="safety-desc">ลองกดสั่ง Amoxicillin แบบกิน เพื่อดูการแจ้งเตือนยาห้ามใช้ในกระต่าย</p>
+            </div>
+
+            <div class="extra-rules">
+              <span class="extra-label">เคสกฎเตือนยาอื่น:</span>
+              <button type="button" class="rule-link" data-rule="cat-para">แมว + Paracetamol</button>
+              <button type="button" class="rule-link" data-rule="collie-iver">Collie + Ivermectin</button>
+              <button type="button" class="rule-link" data-rule="nsaid-steroid">NSAID + Steroid</button>
+            </div>
+
+            <div class="stage-footer">
+              <span class="stage-status" id="status-safety">สถานะ: ยังไม่สั่งยา</span>
+              <button type="button" class="link-next" id="btn-to-step3" data-goto="3" disabled>ไปขั้นที่ 3: ตัดสต๊อกและออกบิล</button>
+            </div>
+          </div>
+
+          <!-- Stage 3 -->
+          <div class="stage-panel" id="panel-step-3" role="tabpanel" aria-labelledby="tab-step-3" hidden>
+            <div class="stage-bar">
+              <div>
+                <h2 class="stage-title">ส่งหน้าการเงิน ตัดสต๊อก ข.ย. และอัปเดตบัญชีพร้อมกัน</h2>
+                <p class="stage-hint">เมื่อสั่งยาที่ผ่านการคัดกรองแล้ว ยอดจะวิ่งต่อไปหน้าเคาน์เตอร์โดยไม่ต้องคีย์ซ้ำ</p>
+              </div>
+              <button type="button" id="btn-pos" class="btn-outline" disabled>ส่งหน้าการเงิน &amp; ตัดสต๊อก</button>
+            </div>
+
+            <dl class="receipt-list" id="receipt-list">
+              <div class="receipt-row">
+                <dt>รายการยา</dt>
+                <dd id="rec-drug">รอเลือกยาที่ปลอดภัยในขั้นที่ 2</dd>
+              </div>
+              <div class="receipt-row">
+                <dt>คลังเวชภัณฑ์ ข.ย.</dt>
+                <dd id="rec-stock" class="tnum">Enrofloxacin คงเหลือ 120.0 cc</dd>
+              </div>
+              <div class="receipt-row">
+                <dt>ใบเสร็จ / ภ.พ.30 / สมุดวัคซีน</dt>
+                <dd id="rec-ledger">รอกดส่งหน้าการเงิน</dd>
+              </div>
+            </dl>
+
+            <div class="stage-footer">
+              <span class="stage-status" id="status-pos">สถานะ: รอยืนยันรายการ</span>
+              <a href="#day" class="link-next">ดูภาพระบบจริง 1 วันในคลินิก</a>
+            </div>
+          </div>
+        </div>
+
+        <p class="case-footnote">* ตัวอย่างเคสจำลอง อ้างอิงกฎตรวจยาจริงจากโค้ด Zervy Vet</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. THREE-CHAPTER REAL CLINIC DAY (ZERO DUPLICATE SCREENS) -->
+  <section id="day" class="day-section">
+    <div class="container">
+      <div class="sec-header reveal">
+        <h2 class="sec-h2">1 วันในคลินิกที่ใช้ Zervy Vet</h2>
+        <p class="sec-lead">ภาพหน้าจอจริงจากระบบ คลิกที่ภาพเพื่อขยายเต็มจอได้</p>
+      </div>
+
+      <!-- 09:15 -->
+      <article class="chapter reveal">
+        <div class="chapter-meta">
+          <time class="chapter-time serif tnum">09:15</time>
+          <h3 class="chapter-h3">ลูกค้าจองคิวเองได้ ทั้งไทยและ<span class="nowrap">ต่างชาติ</span></h3>
+          <p class="chapter-desc">เปิดร้านมาเห็นคิวนัดพร้อมช่องทางติดต่อครบ ไม่ต้องสลับแชทจดลงสมุด</p>
+        </div>
+
+        <div class="frontdesk-grid">
+          <div class="fd-item">
+            <h4>หน้าจองคิว 2 ภาษา (TH / EN)</h4>
+            <p>ลูกค้าเลือกวันเวลาว่างจริงผ่านมือถือได้เองทั้งคนไทยและต่างชาติ</p>
+          </div>
+          <div class="fd-item">
+            <h4>LINE OA &amp; WhatsApp</h4>
+            <p>เชื่อม LINE OA แจ้งเตือนนัดและวัคซีน พร้อมช่องกรอกติดต่อ LINE / WhatsApp บนหน้าจองคิว</p>
+          </div>
+          <div class="fd-item">
+            <h4>สมุดวัคซีนดิจิทัล QR</h4>
+            <p>เจ้าของสแกนดูประวัติวัคซีนบนมือถือ พร้อมลายเซ็นสัตวแพทย์และรูปสติ๊กเกอร์</p>
+          </div>
+          <div class="fd-item">
+            <h4>จอทีวีเรียกคิวเสียงไทย</h4>
+            <p>ขึ้นลำดับคิวบนหน้าจอหน้าร้านพร้อมเสียงเรียกภาษาไทยช่วงเคสแน่น</p>
+          </div>
+        </div>
+      </article>
+
+      <!-- 09:22 -->
+      <article class="chapter reveal">
+        <div class="chapter-meta">
+          <time class="chapter-time serif tnum">09:22</time>
+          <h3 class="chapter-h3">ตรวจเสร็จ ยาตัดคลัง ข.ย. ให้ทันที</h3>
+          <p class="chapter-desc">บันทึก SOAP และสั่งยาในหน้าเดียว ระบบแบ่งตัดเม็ด ซีซี และลงบัญชี ข.ย. อัตโนมัติ</p>
+
+          <div class="screen-tabs" role="tablist" aria-label="สลับดูภาพห้องตรวจและคลังยา">
+            <button type="button" class="screen-tab is-active" role="tab" aria-selected="true"
+              data-swap-target="img-clinical"
+              data-src="assets/img/vet-opd.png"
+              data-alt="หน้าจอห้องตรวจ OPD บันทึก SOAP และตรวจความปลอดภัยยาของ Zervy Vet"
+              data-cap="ห้องตรวจ OPD · บันทึก SOAP และตรวจยาตีกัน">ห้องตรวจ OPD</button>
+            <button type="button" class="screen-tab" role="tab" aria-selected="false"
+              data-swap-target="img-clinical"
+              data-src="assets/img/vet-inventory.png"
+              data-alt="หน้าจอคลังเวชภัณฑ์และรายงานยา ข.ย. ของ Zervy Vet"
+              data-cap="คลังเวชภัณฑ์ · แบ่งตัดเม็ด/ซีซี และรายงาน ข.ย. 9-13">คลังเวชภัณฑ์ ข.ย.</button>
+          </div>
+        </div>
+
+        <figure class="screen-frame">
+          <button type="button" class="screen-btn" data-lightbox-trigger="img-clinical" aria-label="ขยายภาพหน้าจอระบบ">
+            <img id="img-clinical" src="assets/img/vet-opd.png" alt="หน้าจอห้องตรวจ OPD บันทึก SOAP และตรวจความปลอดภัยยาของ Zervy Vet" width="956" height="596" loading="lazy">
+          </button>
+          <figcaption class="screen-cap">
+            <span id="cap-img-clinical">ห้องตรวจ OPD · บันทึก SOAP และตรวจยาตีกัน</span>
+            <span class="cap-zoom">คลิกขยายภาพ</span>
+          </figcaption>
+        </figure>
+      </article>
+
+      <!-- 18:00 -->
+      <article class="chapter reveal">
+        <div class="chapter-meta">
+          <time class="chapter-time serif tnum">18:00</time>
+          <h3 class="chapter-h3">ปิดยอดวันเดียวกับ <span class="nowrap">ภ.พ.30</span> และ <span class="nowrap">50 ทวิ</span></h3>
+          <p class="chapter-desc">ใบเสร็จหน้าเคาน์เตอร์ ใบกำกับภาษี A4 ภ.พ.30 และหัก ณ ที่จ่าย 50 ทวิ วิ่งต่อกันไม่ต้องรื้อบิลสิ้นเดือน</p>
+
+          <div class="screen-tabs" role="tablist" aria-label="สลับดูภาพการเงินและภาษี">
+            <button type="button" class="screen-tab is-active" role="tab" aria-selected="true"
+              data-swap-target="img-finance"
+              data-src="assets/img/vet-billing.png"
+              data-alt="หน้าจอการเงิน รับชำระ และออกใบเสร็จของ Zervy Vet"
+              data-cap="การเงินหน้าร้าน · รับชำระและพิมพ์ใบเสร็จ 80mm / A4">ใบเสร็จหน้าร้าน</button>
+            <button type="button" class="screen-tab" role="tab" aria-selected="false"
+              data-swap-target="img-finance"
+              data-src="assets/img/vet-vat.png"
+              data-alt="หน้าจอบัญชีภาษีมูลค่าเพิ่ม ภ.พ.30 และใบกำกับภาษี A4 ของ Zervy Vet"
+              data-cap="บัญชีและภาษี · ใบกำกับภาษี A4 และรายงาน ภ.พ.30">ภ.พ.30</button>
+            <button type="button" class="screen-tab" role="tab" aria-selected="false"
+              data-swap-target="img-finance"
+              data-src="assets/img/vet-50tawi.png"
+              data-alt="หน้าจอออกหนังสือรับรองหัก ณ ที่จ่าย 50 ทวิ ของ Zervy Vet"
+              data-cap="หัก ณ ที่จ่าย 50 ทวิ · ส่งออก ภ.ง.ด.3 และ 53">50 ทวิ</button>
+          </div>
+        </div>
+
+        <figure class="screen-frame">
+          <button type="button" class="screen-btn" data-lightbox-trigger="img-finance" aria-label="ขยายภาพหน้าจอการเงินและภาษี">
+            <img id="img-finance" src="assets/img/vet-billing.png" alt="หน้าจอการเงิน รับชำระ และออกใบเสร็จของ Zervy Vet" width="956" height="596" loading="lazy">
+          </button>
+          <figcaption class="screen-cap">
+            <span id="cap-img-finance">การเงินหน้าร้าน · รับชำระและพิมพ์ใบเสร็จ 80mm / A4</span>
+            <span class="cap-zoom">คลิกขยายภาพ</span>
+          </figcaption>
+        </figure>
+      </article>
+    </div>
+  </section>
+
+  <!-- 3. LIGHTWEIGHT CLINIC MODE SWITCH -->
+  <section id="modes" class="modes-section">
+    <div class="container modes-layout reveal">
+      <div class="modes-copy">
+        <h2 class="sec-h2">คลินิกเล็ก 1-2 หมอ ก็ใช้แบบ<span class="nowrap">ไม่รกได้</span></h2>
+        <p class="modes-desc" id="mode-desc">ซ่อนแผนกที่ยังไม่เปิดใช้ เช่น IPD อาบน้ำ-ตัดขน และฝากเลี้ยง ให้หน้าจอคล่องตา แล้วค่อยเปิดเพิ่มเมื่อร้านโต</p>
+        <div class="mode-switch" role="tablist" aria-label="เลือกขนาดคลินิก">
+          <button type="button" class="screen-tab is-active" role="tab" aria-selected="true" data-mode="compact">คลินิกเล็ก (10 เมนู)</button>
+          <button type="button" class="screen-tab" role="tab" aria-selected="false" data-mode="hospital">โรงพยาบาลสัตว์ (13 เมนู)</button>
+        </div>
+      </div>
+
+      <ul class="menu-pills" id="menu-pills" aria-label="รายการเมนูในระบบ">
+        <li>ภาพรวม</li>
+        <li>เวชระเบียน</li>
+        <li>ห้องตรวจ OPD</li>
+        <li>นัดหมาย</li>
+        <li>การเงิน</li>
+        <li>แล็บและเอกซเรย์</li>
+        <li data-optional="true" class="is-dimmed">สัตว์ป่วยใน IPD</li>
+        <li data-optional="true" class="is-dimmed">อาบน้ำ-ตัดขน</li>
+        <li data-optional="true" class="is-dimmed">ฝากเลี้ยง</li>
+        <li>คลังเวชภัณฑ์</li>
+        <li>บัญชีและภาษี</li>
+        <li>รายงาน 16 หมวด</li>
+        <li>ตั้งค่าคลินิก</li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 4. FOCUSED FAQ + COMPACT FOUNDER -->
+  <section id="faq" class="faq-section">
+    <div class="container narrow">
+      <h2 class="sec-h2 reveal">คำถามที่คลินิกถามบ่อย</h2>
+
+      <div class="faq-list reveal">
+        <div class="faq-item">
+          <button type="button" class="faq-q" aria-expanded="false">
+            <span>ตอนนี้เปิดให้ทดลองใช้งานหรือยัง</span>
+            <span class="faq-icon" aria-hidden="true">+</span>
+          </button>
+          <div class="faq-a" hidden>
+            <p>เปิดให้คลินิกที่สนใจทักแชทขอเปิดบัญชีทดลองฟรี 14 วันได้แล้วครับ ส่วนการเปิดตัวเต็มรูปแบบพร้อมแพ็กเกจสาธารณะวางแผนไว้ในปี 2027</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button type="button" class="faq-q" aria-expanded="false">
+            <span>ย้ายข้อมูลลูกค้าและประวัติเดิมจาก Excel ได้ไหม</span>
+            <span class="faq-icon" aria-hidden="true">+</span>
+          </button>
+          <div class="faq-a" hidden>
+            <p>ได้ครับ ทีมช่วยนำเข้าฐานข้อมูลเจ้าของ สัตว์เลี้ยง และรายการยาจากไฟล์ Excel ให้ฟรี เพื่อไม่ให้คลินิกต้องมานั่งคีย์ใหม่เอง</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button type="button" class="faq-q" aria-expanded="false">
+            <span>รองรับรายงานยา ข.ย. และเอกสารภาษีไทยครบไหม</span>
+            <span class="faq-icon" aria-hidden="true">+</span>
+          </button>
+          <div class="faq-a" hidden>
+            <p>รองรับรายงานยา ข.ย. 9 ถึง 13, ใบกำกับภาษี A4, รายงานภาษีซื้อขาย ภ.พ.30 และหนังสือรับรองหัก ณ ที่จ่าย 50 ทวิ (ภ.ง.ด.3 / 53) พร้อมส่งออก Excel ส่งสำนักงานบัญชี</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <button type="button" class="faq-q" aria-expanded="false">
+            <span>ถ้าเป็นธุรกิจอื่นที่ไม่ใช่คลินิกสัตว์ รับวางระบบไหม</span>
+            <span class="faq-icon" aria-hidden="true">+</span>
+          </button>
+          <div class="faq-a" hidden>
+            <p>รับครับ นอกจาก Zervy Vet เรายังรับปรึกษาและออกแบบระบบหลังบ้านเฉพาะทางให้ธุรกิจอื่นด้วย สามารถทักแชทคุยโจทย์ได้โดยตรง</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="founder-strip reveal">
+        <img src="assets/img/founder-kunlarot.jpg" alt="Kunlarot J. ผู้ก่อตั้ง Zervy" class="founder-photo" width="96" height="128" loading="lazy">
+        <div class="founder-info">
+          <div class="founder-name serif">Kunlarot J.</div>
+          <div class="founder-role">Solo Founder, Zervy · Veterinary SaaS &amp; Custom Business Systems</div>
+          <p class="founder-note">เขียนและดูแล Zervy Vet เองทุกส่วน รวมถึงรับวางระบบหลังบ้านให้ธุรกิจอื่นด้วยครับ</p>
+        </div>
+        <div class="founder-links">
+          <a href="https://www.facebook.com/zervy.th/" target="_blank" rel="noopener noreferrer" class="u-link">Facebook</a>
+          <a href="https://lin.ee/454mnupe" target="_blank" rel="noopener noreferrer" class="u-link">LINE @454mnupe</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. QUIET HIGH-CONTRAST CLOSING -->
+  <section class="closing-section">
+    <div class="container closing-inner">
+      <div>
+        <h2 class="closing-h2">ลองใช้ Zervy Vet ฟรี 14 วัน</h2>
+        <p class="closing-sub">ทักแชทเพื่อเปิดบัญชีทดลองจริง พร้อมทีมช่วยนำเข้า Excel ฟรี</p>
+      </div>
+      <div class="closing-actions">
+        <a href="https://www.facebook.com/zervy.th/" target="_blank" rel="noopener noreferrer" class="btn-solid btn-solid-light">ทักแชทเพจ Facebook Zervy</a>
+        <a href="https://lin.ee/454mnupe" target="_blank" rel="noopener noreferrer" class="u-link u-link-light">LINE @454mnupe</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="container footer-inner">
+    <div class="footer-brand">
+      <span class="brand-word">ZERVY VET</span>
+      <span class="footer-copy">© 2026 Zervy · ระบบคลินิกสัตว์และวางระบบธุรกิจ</span>
+    </div>
+    <div class="footer-links">
+      <a href="https://www.facebook.com/zervy.th/" target="_blank" rel="noopener noreferrer">Facebook Page</a>
+      <a href="https://lin.ee/454mnupe" target="_blank" rel="noopener noreferrer">LINE @454mnupe</a>
+    </div>
+  </div>
+</footer>
+
+<div id="screen-lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="ภาพหน้าจอระบบขนาดเต็ม" hidden>
+  <button type="button" class="lightbox-close" id="lightbox-close" aria-label="ปิดภาพขยาย">ปิด (Esc)</button>
+  <div class="lightbox-body">
+    <img id="lightbox-img" alt="">
+    <p id="lightbox-cap" class="lightbox-cap"></p>
+  </div>
+</div>
+
+<script src="assets/app.js" defer></script>
+</body>
+</html>

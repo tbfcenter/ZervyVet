@@ -27,6 +27,7 @@ import {
   isRealSupabaseConfigured,
   isSupabaseConfigured,
 } from "@/lib/supabase";
+import { fetchPublicClinicBrand } from "@/lib/public-brand";
 import { formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type {
   AppointmentQueueType,
@@ -225,13 +226,8 @@ export default function PublicBookingPage() {
     if (!supabase) return;
 
     void (async () => {
-      const [setRes, brRes] = await Promise.all([
-        supabase
-          .from("clinic_settings")
-          .select("clinic_name, phone, address, logo_url")
-          .order("updated_at", { ascending: false })
-          .limit(1)
-          .maybeSingle(),
+      const [brand, brRes] = await Promise.all([
+        fetchPublicClinicBrand(supabase),
         supabase
           .from("branches")
           .select("*")
@@ -239,18 +235,7 @@ export default function PublicBookingPage() {
           .order("code", { ascending: true }),
       ]);
 
-      if (!setRes.error && setRes.data) {
-        const s = setRes.data as Pick<
-          ClinicSettings,
-          "clinic_name" | "phone" | "address" | "logo_url"
-        >;
-        setClinic({
-          clinic_name: s.clinic_name || "Zervy Vet",
-          phone: s.phone ?? null,
-          address: s.address ?? null,
-          logo_url: s.logo_url ?? null,
-        });
-      }
+      setClinic(brand);
 
       if (!brRes.error && brRes.data) {
         const list = brRes.data as Branch[];
@@ -927,7 +912,7 @@ export default function PublicBookingPage() {
           </div>
         ) : (
           /* Booking Form + Real-time Slots */
-          <form onSubmit={handleSubmit} className="grid gap-5 lg:grid-cols-3">
+          <form onSubmit={handleSubmit} className="sf-tab-enter grid gap-5 lg:grid-cols-3">
             {/* Hidden anti-bot honeypot field */}
             <input
               type="text"
