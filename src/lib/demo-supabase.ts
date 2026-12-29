@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createInitialDemoDb } from "./demo-seed";
 
-const STORAGE_KEY = "vetclinic_demo_db_v7";
+const STORAGE_KEY = "vetclinic_demo_db_v8";
 const MODE_KEY = "vetclinic_demo_mode_enabled";
 
 let memoryDb: Record<string, Record<string, unknown>[]> | null = null;

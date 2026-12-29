@@ -346,9 +346,22 @@ begin
       v_pet1,
       'xray',
       '{}'::jsonb,
-      'ภาพรังสีช่องอก (Lateral Thorax) ตัวอย่างสำหรับทดลองปรับแสง/คอนทราสต์/กลับสี/ไม้บรรทัด',
-      '/demo-xray.jpg',
+      'ภาพรังสีช่องอกสุนัข (Right Lateral Thorax) ตัวอย่างสำหรับทดลองวัด VHS, ปรับ Preset ปอด/กระดูก, ลูกศร/วงกลม และเทียบสเกล มม.',
+      '/demo-xray-dog.png',
       now()
+    );
+  end if;
+
+  if not exists (select 1 from public.lab_results where pet_id = v_pet2 and lab_type = 'xray') then
+    insert into public.lab_results (visit_id, pet_id, lab_type, results_json, summary, attachment_url, performed_at)
+    values (
+      v_vis_ipd,
+      v_pet2,
+      'xray',
+      '{}'::jsonb,
+      'ภาพรังสีช่องอกแมว (Lateral Thorax) ตัวอย่างสำหรับทดลองวัด VHS เกณฑ์แมว (≤ 8.0 v), กลับสี, พลิกภาพ และบันทึกภาพมาร์ก',
+      '/demo-xray.jpg',
+      now() - interval '1 day'
     );
   end if;
 

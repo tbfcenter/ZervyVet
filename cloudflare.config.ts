@@ -25,6 +25,7 @@ export default defineConfig({
         "!/apple-touch-icon.png",
         "!/zervy-logo.jpg",
         "!/demo-xray.jpg",
+        "!/demo-xray-dog.png",
       ],
     },
     env: {

@@ -19,6 +19,7 @@ import {
   parseCsvText,
 } from "@/lib/data-import";
 import { evaluateDrugSafety } from "@/lib/drug-safety";
+import { computeVhsScore, formatMeasuredDistance } from "@/lib/xray-tools";
 import { buildHomeCareSummary } from "@/lib/home-care";
 import { parseThaiVoiceToSoap } from "@/lib/voice-soap";
 import { numberToThaiBahtText } from "@/lib/thai-baht-text";
@@ -480,5 +481,31 @@ describe("drug-safety: veterinary contraindications and interactions", () => {
     });
     assert.ok(rabbitAlerts.some((a) => a.id.startsWith("exotic-abx-")));
     assert.ok(rabbitAlerts.some((a) => a.id.startsWith("allergy-")));
+  });
+});
+
+describe("xray-tools: VHS score and calibrated distance", () => {
+  it("computes VHS accurately and classifies dog/cat normal vs enlarged ranges", () => {
+    // 4 vertebrae = 200px => 1 vertebra = 50px; L = 280px (5.6v), S = 220px (4.4v) => VHS = 10.0 v
+    const res = computeVhsScore({
+      longAxis: [{ x: 0, y: 0 }, { x: 0, y: 280 }],
+      shortAxis: [{ x: 0, y: 0 }, { x: 220, y: 0 }],
+      vertebraSpan: [{ x: 0, y: 0 }, { x: 200, y: 0 }],
+      vertebraCount: 4,
+    });
+    assert.ok(res);
+    assert.equal(res.vhs, 10);
+    assert.equal(res.dogStatus, "normal");
+    assert.equal(res.catStatus, "enlarged");
+
+    // Calibrated JPG ruler: 100px at 2x zoom = 50 unscaled px; 0.5 mm/px => 25.0 มม.
+    assert.equal(
+      formatMeasuredDistance({ dxPx: 100, dyPx: 0, zoom: 2, mmPerUnscaledPx: 0.5 }),
+      "25.0 มม."
+    );
+    assert.equal(
+      formatMeasuredDistance({ dxPx: 100, dyPx: 0, zoom: 2, mmPerUnscaledPx: null }),
+      "50 px"
+    );
   });
 });

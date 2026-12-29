@@ -15,7 +15,8 @@ const DEMO_VET_SIG_SVG =
 const DEMO_VACCINE_STICKER_SVG =
   "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20320%20140%22%3E%3Crect%20width%3D%22320%22%20height%3D%22140%22%20rx%3D%2214%22%20fill%3D%22%23042130%22%2F%3E%3Crect%20x%3D%2210%22%20y%3D%2210%22%20width%3D%22300%22%20height%3D%22120%22%20rx%3D%2210%22%20fill%3D%22%23FFFFFF%22%2F%3E%3Crect%20x%3D%2210%22%20y%3D%2210%22%20width%3D%22300%22%20height%3D%2236%22%20rx%3D%2210%22%20fill%3D%22%230F766E%22%2F%3E%3Ctext%20x%3D%2224%22%20y%3D%2234%22%20fill%3D%22%23FFFFFF%22%20font-family%3D%22sans-serif%22%20font-size%3D%2216%22%20font-weight%3D%22bold%22%3EDHPPi%2FL%205-Way%20Vaccine%3C%2Ftext%3E%3Ctext%20x%3D%2224%22%20y%3D%2272%22%20fill%3D%22%23042130%22%20font-family%3D%22sans-serif%22%20font-size%3D%2215%22%20font-weight%3D%22bold%22%3ELOT%3A%20LOT-VAC-2603%3C%2Ftext%3E%3Ctext%20x%3D%2224%22%20y%3D%2296%22%20fill%3D%22%23535862%22%20font-family%3D%22sans-serif%22%20font-size%3D%2213%22%3EEXP%3A%202027-06-30%20%7C%201%20Dose%20SC%3C%2Ftext%3E%3Crect%20x%3D%22220%22%20y%3D%2258%22%20width%3D%2276%22%20height%3D%2256%22%20rx%3D%226%22%20fill%3D%22%23F1F5F9%22%20stroke%3D%22%23CBD5E1%22%2F%3E%3Ctext%20x%3D%22258%22%20y%3D%2288%22%20text-anchor%3D%22middle%22%20fill%3D%22%23042130%22%20font-family%3D%22monospace%22%20font-size%3D%2211%22%20font-weight%3D%22bold%22%3EVAC-2603%3C%2Ftext%3E%3C%2Fsvg%3E";
 
-const DEMO_XRAY_URL = "/demo-xray.jpg";
+const DEMO_XRAY_CAT_URL = "/demo-xray.jpg";
+const DEMO_XRAY_DOG_URL = "/demo-xray-dog.png";
 
 export function createInitialDemoDb(): Record<string, Record<string, unknown>[]> {
   const now = new Date().toISOString();
@@ -1216,10 +1217,21 @@ export function createInitialDemoDb(): Record<string, Record<string, unknown>[]>
         pet_id: "pet-1",
         lab_type: "xray",
         results_json: {},
-        summary: "ภาพรังสีช่องอก (Lateral Thorax) ตัวอย่างสำหรับทดลองใช้เครื่องมือปรับแสง/คอนทราสต์/กลับสี/ไม้บรรทัด",
-        attachment_url: DEMO_XRAY_URL,
+        summary: "ภาพรังสีช่องอกสุนัข (Right Lateral Thorax) ตัวอย่างสำหรับทดลองวัด VHS, ปรับ Preset ปอด/กระดูก, ลูกศร/วงกลม และเทียบสเกล มม.",
+        attachment_url: DEMO_XRAY_DOG_URL,
         performed_at: now,
         created_at: now,
+      },
+      {
+        id: "lab-4b",
+        visit_id: "vis-ipd-1",
+        pet_id: "pet-2",
+        lab_type: "xray",
+        results_json: {},
+        summary: "ภาพรังสีช่องอกแมว (Lateral Thorax) ตัวอย่างสำหรับทดลองวัด VHS เกณฑ์แมว (≤ 8.0 v), กลับสี, พลิกภาพ และบันทึกภาพมาร์ก",
+        attachment_url: DEMO_XRAY_CAT_URL,
+        performed_at: isoDaysFromNow(-1),
+        created_at: isoDaysFromNow(-1),
       },
       {
         id: "lab-5",
