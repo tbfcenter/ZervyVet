@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { fetchPublicClinicBrand } from "@/lib/public-brand";
+import { LegalLinks } from "@/components/legal/legal-footer";
 import { GENDER_SYMBOL } from "@/lib/labels";
 import { formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type {
@@ -769,9 +770,14 @@ function PetParentPortalInner() {
           </div>
         )}
 
-        <p className="pt-2 text-center text-[11px] text-[#94A3B8]">
-          สมุดวัคซีนดิจิทัล · ระบบบริหารคลินิกรักษาสัตว์ Zervy Vet
-        </p>
+        <div className="space-y-1.5 pt-2 text-center text-[11px] text-[#94A3B8]">
+          <p>สมุดวัคซีนดิจิทัล · ระบบบริหารคลินิกรักษาสัตว์ Zervy Vet</p>
+          <LegalLinks
+            lang="th"
+            linkClassName="hover:text-[#0F766E]"
+            separatorClassName="text-[#CBD5E1]"
+          />
+        </div>
       </div>
     </div>
   );

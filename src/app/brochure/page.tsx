@@ -14,6 +14,7 @@ import {
   Scissors,
   Stethoscope,
 } from "lucide-react";
+import { LegalLinks } from "@/components/legal/legal-footer";
 
 type BillingCycle = "monthly" | "yearly";
 
@@ -641,7 +642,11 @@ export default function BrochurePage() {
 
             <div className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-white/20 pt-5 text-xs text-[#E2E8F0]">
               <span>Zervy Vet · ระบบบริหารจัดการคลินิกและโรงพยาบาลสัตว์</span>
-              <span>เว็บไซต์: https://vet.zervy.workers.dev · โทร. 092-409-6447</span>
+              <LegalLinks
+                lang="th"
+                linkClassName="text-[#E2E8F0] hover:text-[#5EEAD4]"
+                separatorClassName="text-white/40"
+              />
             </div>
           </div>
         </section>

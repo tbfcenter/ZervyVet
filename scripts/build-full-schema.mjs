@@ -16,6 +16,7 @@ const ORDERED_FILES = [
   "migration_phase6_clinical_safety_and_import.sql",
   "migration_phase7_storage_and_indexes.sql",
   "migration_phase8_security_lockdown.sql",
+  "migration_phase9_pdpa_dsr.sql",
 ];
 
 const outputFile = path.join(supabaseDir, "combined_full_setup.sql");

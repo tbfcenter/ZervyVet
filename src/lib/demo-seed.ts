@@ -1795,5 +1795,6 @@ export function createInitialDemoDb(): Record<string, Record<string, unknown>[]>
       },
     ],
     pos_parked_bills: [],
+    dsr_requests: [],
   };
 }

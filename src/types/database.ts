@@ -60,6 +60,19 @@ export type CommissionCalcType = "percent" | "fixed_per_unit" | "fixed_per_case"
 export type CommissionCategory = "all" | ProductCategory;
 export type DrugControlClass = "general" | "dangerous" | "special_control";
 export type ClinicMode = "compact" | "full";
+export type DsrRequestType =
+  | "access"
+  | "rectify"
+  | "erase"
+  | "restrict"
+  | "withdraw_consent"
+  | "portability";
+export type DsrRequestStatus =
+  | "pending"
+  | "verifying"
+  | "in_progress"
+  | "completed"
+  | "rejected";
 
 export interface Branch {
   id: string;
@@ -670,4 +683,21 @@ export interface PackageUsageLog {
   note?: string | null;
   used_by?: string | null;
   used_at: string;
+}
+
+export interface DsrRequest {
+  id: string;
+  ref_code: string;
+  request_type: DsrRequestType;
+  full_name: string;
+  phone: string;
+  email: string | null;
+  pet_hn_code: string | null;
+  details: string;
+  status: DsrRequestStatus;
+  handled_by: string | null;
+  response_note: string | null;
+  due_date: string;
+  created_at: string;
+  updated_at: string;
 }

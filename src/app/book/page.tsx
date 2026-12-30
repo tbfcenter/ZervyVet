@@ -28,6 +28,7 @@ import {
   isSupabaseConfigured,
 } from "@/lib/supabase";
 import { fetchPublicClinicBrand } from "@/lib/public-brand";
+import { LegalLinks } from "@/components/legal/legal-footer";
 import { formatThaiDate, getBangkokTodayIso } from "@/lib/utils";
 import type {
   AppointmentQueueType,
@@ -163,6 +164,7 @@ export default function PublicBookingPage() {
   const [lineId, setLineId] = useState("");
   const [symptoms, setSymptoms] = useState("");
   const [websiteHp, setWebsiteHp] = useState("");
+  const [pdpaAccepted, setPdpaAccepted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submittedRef, setSubmittedRef] = useState<string | null>(null);
 
@@ -390,6 +392,14 @@ export default function PublicBookingPage() {
         lang === "th"
           ? "ช่วงเวลาในวันที่เลือกเต็มแล้ว กรุณาเลือกวันอื่น"
           : "No available time slots on this date. Please select another date."
+      );
+      return;
+    }
+    if (!pdpaAccepted) {
+      toast.error(
+        lang === "th"
+          ? "กรุณายอมรับนโยบายความเป็นส่วนตัวและข้อกำหนดการใช้งานก่อนส่งคำขอ"
+          : "Please acknowledge our Privacy Policy and Terms before submitting."
       );
       return;
     }
@@ -1286,10 +1296,64 @@ export default function PublicBookingPage() {
                   </div>
                 </dl>
 
+                <label className="mt-5 flex cursor-pointer items-start gap-2.5 text-[11px] leading-relaxed text-[#535862]">
+                  <input
+                    type="checkbox"
+                    checked={pdpaAccepted}
+                    onChange={(e) => setPdpaAccepted(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CCCCCC] accent-[#0F766E]"
+                  />
+                  <span>
+                    {lang === "th" ? (
+                      <>
+                        ข้าพเจ้าได้อ่านและยอมรับ{" "}
+                        <a
+                          href="/privacy"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#0F766E] underline"
+                        >
+                          นโยบายความเป็นส่วนตัว
+                        </a>{" "}
+                        และ{" "}
+                        <a
+                          href="/terms"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#0F766E] underline"
+                        >
+                          ข้อกำหนดการใช้งาน
+                        </a>
+                      </>
+                    ) : (
+                      <>
+                        I acknowledge the{" "}
+                        <a
+                          href="/privacy"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#0F766E] underline"
+                        >
+                          Privacy Policy
+                        </a>{" "}
+                        and{" "}
+                        <a
+                          href="/terms"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#0F766E] underline"
+                        >
+                          Terms & Conditions
+                        </a>
+                      </>
+                    )}
+                  </span>
+                </label>
+
                 <Button
                   type="submit"
-                  disabled={submitting || !configured || !preferredTime}
-                  className="mt-6 w-full"
+                  disabled={submitting || !configured || !preferredTime || !pdpaAccepted}
+                  className="mt-4 w-full"
                 >
                   {submitting
                     ? lang === "th"
@@ -1310,6 +1374,14 @@ export default function PublicBookingPage() {
           </form>
         )}
       </main>
+
+      <footer className="mx-auto mt-6 max-w-4xl px-4 text-center text-[11px] text-[#666666] sm:px-6">
+        <LegalLinks
+          lang={lang}
+          linkClassName="hover:text-[#0F766E]"
+          separatorClassName="text-[#CBD5E1]"
+        />
+      </footer>
     </div>
   );
 }

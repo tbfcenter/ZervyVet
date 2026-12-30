@@ -13,6 +13,7 @@ import {
 import { setDemoModeEnabled } from "@/lib/demo-supabase";
 import { usernameToAuthEmail } from "@/lib/auth-username";
 import { fetchPublicClinicBrand } from "@/lib/public-brand";
+import { LegalLinks } from "@/components/legal/legal-footer";
 import { ZervySplashLoader } from "@/components/ui/zervy-splash-loader";
 
 interface ClinicBrand {
@@ -353,6 +354,14 @@ export default function LoginPage() {
                 <span>คลินิกโทร. {brand.phone}</span>
               </>
             )}
+            <span aria-hidden="true" className="hidden text-[#C7C7CC] sm:inline">
+              ·
+            </span>
+            <LegalLinks
+              lang="th"
+              linkClassName="hover:text-[#0F766E]"
+              separatorClassName="text-[#C7C7CC]"
+            />
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1">
