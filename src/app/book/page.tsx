@@ -963,7 +963,7 @@ export default function PublicBookingPage() {
                     <select
                       value={branchId}
                       onChange={(e) => setBranchId(e.target.value)}
-                      className="min-h-[44px] w-full rounded-lg border border-[#CCCCCC] bg-white px-3.5 text-sm text-[#101314] focus:border-[#0D9488] focus:outline-none"
+                      className="h-11 w-full rounded-xl border border-[#CCCCCC] bg-white pl-3.5 pr-10 text-sm font-medium leading-normal text-[#101314] transition-colors hover:border-[#0D9488] focus:border-[#0D9488] focus:outline-none"
                     >
                       {branches.map((b) => (
                         <option key={b.id} value={b.id}>

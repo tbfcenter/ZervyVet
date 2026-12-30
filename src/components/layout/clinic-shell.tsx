@@ -197,7 +197,7 @@ function SidebarContent({
             id="mobile-branch-picker"
             value={activeBranchId}
             onChange={(e) => setActiveBranchId(e.target.value)}
-            className="min-h-[34px] w-full rounded-lg border border-white/15 bg-[#031D2A] px-2.5 text-xs font-semibold text-white"
+            className="h-9 w-full rounded-lg border border-white/15 bg-[#031D2A] pl-2.5 pr-8 text-xs font-semibold leading-none text-white"
           >
             <option value="all">ทุกสาขา</option>
             {branches.map((b) => (
@@ -701,7 +701,7 @@ export function ClinicShell({ children }: { children: React.ReactNode }) {
                   aria-label="เลือกสาขา"
                   value={activeBranchId}
                   onChange={(e) => setActiveBranchId(e.target.value)}
-                  className="min-h-[36px] rounded-full border border-[#CCCCCC] bg-white px-3 text-xs font-semibold text-[#042130]"
+                  className="h-9 rounded-full border border-[#CCCCCC] bg-white pl-3.5 pr-9 text-xs font-semibold leading-none text-[#042130] transition-colors hover:border-[#0D9488] focus:border-[#0D9488] focus:outline-none"
                 >
                   <option value="all">ทุกสาขา</option>
                   {branches.map((b) => (
